@@ -47,8 +47,15 @@ After `npm run build`, `npm run serve` prints these URLs:
 | `/examples/fullscreen.html` | the view switching in and out of full screen |
 | `/examples/large-network.html` | 1200 nodes with cliques, hubs, chains, leaves, isolated nodes; layout selector, 2D/3D, full screen |
 | `/examples/module.html` | ES module usage (needs `npm run dev`, not `serve`) |
+| `/examples/molecule/index.html` | seven molecules (paclitaxel, cholesterol, morphine, ATP, ...) as atom and bond graphs, colored by element (needs `npm run build:standalone` first) |
 
 Open pages through a server, not with `file://`, because they fetch graph files.
+
+## Packaging an example as one zip
+
+`npm run pack:molecule` builds the standalone viewer and writes `dist/examples/graphscape-molecule-example.zip`: the example page, its data and `graphscape.standalone.js` (three.js included) in one folder. Unzip it anywhere and double-click `index.html`; it needs no server, no Node.js and no internet. `node scripts/pack-example.mjs <folder under examples/>` packs any other example the same way (the packer needs no dependencies and rewrites the viewer path of the page).
+
+The molecule example itself (`examples/molecule`): `build-molecules.mjs` turns SMILES strings into atom and bond graphs, using explicit hydrogens, one node per atom grouped by element, one edge per bond with the bond order as weight, and refuses a molecule whose computed formula differs from the stated one. `npm run build:molecules` regenerates `molecules.js`. The picture is a graph layout of the structure, not 3D coordinates; supply `x`, `y`, `z` per atom (and `layout.autoRun: false`) for real geometries.
 
 ## Project layout
 
@@ -305,9 +312,20 @@ Rotate and scale need **two or more** selected nodes, because a single node has 
 
 ### Inspector
 
-* **Node**: label (multi-line, Enter inserts a break), subline, group, URL, color, shape, size, pinned, card body (for `card` shapes). With several nodes selected the common values are shown and edits apply to all.
+* **Node**: label (multi-line, Enter inserts a break), subline, group, URL, color (see below), shape, size, pinned, card body (for `card` shapes). With several nodes selected the common values are shown and edits apply to all.
 * **Edge**: weight, label, URL, color, direction (graph default, directed, undirected), dashed, width, *Reverse*.
 * **Graph** (nothing selected): title, default direction, 3D rotation scheme, weight display, width by weight, and **Edit configuration...**, which opens the configuration dialog (below).
+
+### Color fields
+
+Every color field (nodes and edges) shows the same color in four ways, and changing any of them updates the others:
+
+* the **native color picker** (swatch),
+* the whole color as one **`#RRGGBB`** string, the HTML/CSS notation, which you can copy (*Copy* button, or click into the field and Ctrl+C) and paste or type (`#RGB`, `#RRGGBB`, `rgb(r, g, b)` and color names such as `red` are accepted; an invalid entry turns the field red and is not applied),
+* the **R, G, B components** (0 to 255),
+* *Default*, which removes the node's own color so the group or theme color applies again.
+
+The values are the color stored for the node (or the color it inherits from its group or the theme), **not the color on screen**. A lit 3D view shades the solids, so a screen color picker such as the browser's eyedropper reads a lighter or darker value than the node really has. Use these fields to copy a node's true color, or switch on *3D true colors* in the *Graph* panel (`render.trueColors: true`), which draws 3D nodes without shading so that screen and node color are identical (2D is always exact).
 
 ### Configuration dialog
 
@@ -412,6 +430,7 @@ The same object can be a JSON file (`data-config="skin.json"`, or load and pass 
 | `dimension` | `2d` | `2d` or `3d`; a loaded graph's `meta.dimension` takes precedence |
 | `background.color` / `gradientTo` / `transparent` | `#f7f8fa` / `null` / `false` | solid, vertical gradient, or see-through canvas |
 | `render.antialias` / `pixelRatio` | `true` / `null` | `null` = device pixel ratio, max 2 |
+| `render.trueColors` | `false` | 3D only: draw nodes unlit so screen colors equal node colors; 2D is always exact |
 
 ### Nodes
 

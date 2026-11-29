@@ -6,6 +6,8 @@ export { NodeSearchIndex, searchNodes, parseQuery } from './search';
 export type { SearchOptions, SearchResult, SearchTerm } from './search';
 export { helpLines } from './help';
 export type { HelpLine } from './help';
+export { rgbToHex, hexToRgb, normalizeColor } from './color';
+export type { Rgb } from './color';
 export { resolveUrl, describeLinkGesture } from './url';
 export type { LinkPolicy, OpenLinksMode } from './url';
 export { generateClustered, generateMixedNetwork } from './generate';

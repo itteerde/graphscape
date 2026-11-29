@@ -158,6 +158,7 @@ export const CONFIG_DOCS: Record<string, string> = {
 
   render: 'Renderer settings.',
   'render.antialias': 'Smooth edges (needs a reload of the view to change).',
+  'render.trueColors': '3D only. true: nodes are drawn without lighting, so the color you see (for example with a screen color picker) is exactly the node color. false: lit solids that look more three-dimensional but are shaded. 2D is always exact.',
   'render.pixelRatio': 'Device pixel ratio to render at, or null for the screen default (maximum 2).',
 };
 

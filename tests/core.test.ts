@@ -1,7 +1,7 @@
 import classesGraphml from '../public/samples/classes.graphml?raw';
 import { describe, expect, it } from 'vitest';
 import {
-  Graph, computeLayout, generateMixedNetwork, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
+  Graph, computeLayout, generateMixedNetwork, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
   resolveNodeStyle, buildGroupIndex, resolveUrl, serializeGraph, ForceSimulation, undocumentedConfigPaths,
   type GraphData, type GraphFormat,
 } from '../src/core/index';
@@ -517,5 +517,29 @@ describe('legend and stats options', () => {
     expect(c.ui.legend).toBe(true);
     expect(c.ui.stats).toBe(false);
     expect(createConfig({ ui: { stats: true } }).ui.stats).toBe(true);
+  });
+});
+
+describe('colors as #RRGGBB', () => {
+  it('reads what people paste and type', () => {
+    expect(normalizeColor('#4e79a7')).toBe('#4E79A7');
+    expect(normalizeColor('4e79a7')).toBe('#4E79A7');
+    expect(normalizeColor('  #abc ')).toBe('#AABBCC');
+    expect(normalizeColor('#4e79a7cc')).toBe('#4E79A7');
+    expect(normalizeColor('rgb(78, 121, 167)')).toBe('#4E79A7');
+    expect(normalizeColor('rgb(78 121 167)')).toBe('#4E79A7');
+    expect(normalizeColor('rgba(78,121,167,0.5)')).toBe('#4E79A7');
+    expect(normalizeColor('rgb(300, 0, 0)')).toBe('#FF0000');
+    expect(normalizeColor('red')).toBeNull();
+    expect(normalizeColor('#12')).toBeNull();
+    expect(normalizeColor('')).toBeNull();
+  });
+
+  it('converts between components and the hex string', () => {
+    expect(rgbToHex(78, 121, 167)).toBe('#4E79A7');
+    expect(rgbToHex(-5, 255.4, 0.6)).toBe('#00FF01');
+    expect(hexToRgb('#4E79A7')).toEqual([78, 121, 167]);
+    expect(hexToRgb('4E79A7')).toBeNull();
+    expect(createConfig().render.trueColors).toBe(false);
   });
 });

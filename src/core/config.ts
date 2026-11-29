@@ -172,7 +172,12 @@ export interface GraphscapeConfig {
     /** CSS custom properties set on the view root, without the `--gs-` prefix. */
     cssVars: Record<string, string>;
   };
-  render: { antialias: boolean; pixelRatio: number | null };
+  render: {
+    antialias: boolean;
+    pixelRatio: number | null;
+    /** 3D only: draw nodes without shading, so the colors on screen are exactly the node colors (the 2D view always does). */
+    trueColors: boolean;
+  };
 }
 
 export type DeepPartial<T> = {
@@ -228,7 +233,7 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
       radius: '4px',
     },
   },
-  render: { antialias: true, pixelRatio: null },
+  render: { antialias: true, pixelRatio: null, trueColors: false },
 };
 
 /** Built-in themes. Register your own with `registerTheme`. */

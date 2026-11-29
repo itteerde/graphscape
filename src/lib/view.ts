@@ -1089,7 +1089,7 @@ export class GraphView {
     }
     for (const [key, list] of byLayer) {
       const geo = this.geometryFor(key);
-      const bodyMat = dim3 ? new THREE.MeshLambertMaterial() : new THREE.MeshBasicMaterial();
+      const bodyMat = dim3 && !cfg.render.trueColors ? new THREE.MeshLambertMaterial() : new THREE.MeshBasicMaterial();
       this.applyMode(bodyMat, cfg.node.opacity);
       const outMat = new THREE.MeshBasicMaterial({ side: dim3 ? THREE.BackSide : THREE.FrontSide });
       this.applyMode(outMat, cfg.node.opacity);
@@ -1114,6 +1114,7 @@ export class GraphView {
     if (cfg.label.show && g.nodes.length <= cfg.label.maxCount) {
       for (const info of this.nodeInfo.values()) {
         if (info.card) continue;
+        if ((info.node.label ?? info.node.id) === '' && !info.node.sublabel) continue; // deliberately unlabeled node
         const sub = info.node.sublabel ? { text: info.node.sublabel, size: cfg.label.subSize, color: cfg.label.subColor } : undefined;
         const img = this.tex.text(info.node.label ?? info.node.id, { ...cfg.label, color: info.style.labelColor }, sub);
         info.sprite = this.makeSprite(img, 5);
@@ -2508,7 +2509,7 @@ export class GraphView {
     if (hit.kind === 'node') {
       const n = g.getNode(hit.id);
       if (!n) return;
-      line(n.label ?? n.id, 'gs-tt-title');
+      line(n.label || n.id, 'gs-tt-title');
       if (n.sublabel) line(n.sublabel, 'gs-tt-muted');
       if (n.group) line(n.group, 'gs-tt-muted');
       if (n.url) line(n.url, 'gs-tt-muted');

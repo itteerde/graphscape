@@ -1,6 +1,6 @@
 import './editor.css';
 import {
-  FORMATS, Graph, GraphView, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
+  FORMATS, Graph, GraphView, hexToRgb, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
   generateClustered, parseGraph, parseJsonc, serializeGraph, themes,
   type DeepPartial, type EdgeData, type GraphData, type GraphFormat, type GraphscapeConfig, type LayoutName, type NodeData, type NodeShape,
 } from '../lib/index';
@@ -516,10 +516,89 @@ function check(label: string, value: boolean, onChange: (v: boolean) => void): H
   const i = h('input', { type: 'checkbox', checked: value, onchange: () => onChange(i.checked) });
   return field(label, i);
 }
+/** CSS color (also names such as "red") to `#RRGGBB`, or null. Hex and rgb() are handled without the browser. */
+function toHexOrNull(text: string): string | null {
+  const direct = normalizeColor(text);
+  if (direct) return direct;
+  // color names: let the browser decide; two different start values reveal an invalid name
+  const probe = (start: string): string => {
+    colorCtx.fillStyle = start;
+    colorCtx.fillStyle = text;
+    return colorCtx.fillStyle;
+  };
+  const a = probe('#010203');
+  if (a !== probe('#fdfcfb')) return null;
+  return normalizeColor(a);
+}
+
+/**
+ * Color control: the native picker (kept), the color as one `#RRGGBB` string that can be copied and pasted,
+ * the three components, a copy button and a button back to the theme color. All of them show the same value,
+ * the stored color, not the shaded color of a lit 3D view.
+ */
 function color(label: string, value: string | undefined, shown: string | undefined, onChange: (v: string | undefined) => void): HTMLElement {
-  const i = h('input', { type: 'color', value: cssToHex(value ?? shown), onchange: () => onChange(i.value) });
-  const reset = h('button', { textContent: 'Default', title: 'Use the color from the theme', onclick: () => { onChange(undefined); i.value = cssToHex(shown); } });
-  return field(label, h('div', { class: 'ed-row' }, i, reset));
+  const effective = cssToHex(value ?? shown).toUpperCase();
+  const swatch = h('input', { type: 'color', value: effective.toLowerCase(), 'aria-label': `${label} picker`, title: 'Pick a color' });
+  const hex = h('input', { type: 'text', class: 'ed-hex', value: effective, spellcheck: false, maxLength: 32, 'aria-label': `${label} as #RRGGBB`, title: 'The color as HTML/CSS hex string. Copy it, or paste or type one here (#RGB, #RRGGBB, rgb(r, g, b) or a color name).' });
+  const comps = (['R', 'G', 'B'] as const).map((c, i) => {
+    const input = h('input', { type: 'number', min: '0', max: '255', step: '1', class: 'ed-rgb', 'aria-label': `${label} ${c} (0 to 255)`, title: `${c} component, 0 to 255` });
+    input.addEventListener('change', () => commit(rgbToHex(...(readComponents(i, Number(input.value))))));
+    return input;
+  });
+  const readComponents = (index: number, v: number): Rgb => {
+    const cur = hexToRgb(hex.value) ?? [0, 0, 0];
+    cur[index] = Number.isFinite(v) ? v : cur[index];
+    return cur;
+  };
+  const show = (hexString: string): void => {
+    const up = hexString.toUpperCase();
+    hex.value = up;
+    swatch.value = up.toLowerCase();
+    const rgb = hexToRgb(up) ?? [0, 0, 0];
+    comps.forEach((c, i) => (c.value = String(rgb[i])));
+    hex.classList.remove('bad');
+  };
+  const commit = (hexString: string): void => {
+    show(hexString);
+    onChange(hexString.toUpperCase());
+  };
+  show(effective);
+  swatch.addEventListener('input', () => show(swatch.value));
+  swatch.addEventListener('change', () => commit(swatch.value));
+  hex.addEventListener('focus', () => hex.select());
+  hex.addEventListener('change', () => {
+    const parsed = toHexOrNull(hex.value);
+    if (parsed) commit(parsed);
+    else hex.classList.add('bad');
+  });
+  hex.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') hex.blur();
+    if (e.key === 'Escape') {
+      show(swatch.value);
+      hex.blur();
+    }
+  });
+  const copy = h('button', { textContent: 'Copy', title: 'Copy the color as #RRGGBB', onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(hex.value);
+      copy.textContent = 'Copied';
+    } catch {
+      hex.focus();
+      hex.select();
+      copy.textContent = 'Press Ctrl+C';
+    }
+    setTimeout(() => (copy.textContent = 'Copy'), 1400);
+  } });
+  const reset = h('button', { textContent: 'Default', title: 'Use the color from the theme or group', onclick: () => { onChange(undefined); show(cssToHex(shown)); } });
+  const labels = ['R', 'G', 'B'];
+  return h('div', { class: 'ed-field ed-field-top' },
+    h('span', { textContent: label }),
+    h('div', { class: 'ed-color' },
+      h('div', { class: 'ed-row' }, swatch, hex, copy),
+      h('div', { class: 'ed-row' }, ...comps.flatMap((c, i) => [h('span', { class: 'ed-rgb-label', textContent: labels[i] }), c])),
+      h('div', { class: 'ed-row' }, reset),
+    ),
+  );
 }
 const same = <T>(items: T[]): T | undefined => (items.every((v) => v === items[0]) ? items[0] : undefined);
 
@@ -599,6 +678,8 @@ function renderGraphPanel(): void {
     select('Force weights', view.getConfig().layout.weightMode, [['ignore', 'Ignore weights'], ['closer', 'Heavier = shorter'], ['longer', 'Heavier = longer']], (v) => view.setConfig({ layout: { weightMode: v as 'ignore' | 'closer' | 'longer' } })),
     h('p', { class: 'ed-hint', textContent: 'Edge weights as lengths in the force layout: similarity (heavier = shorter) or distance (heavier = longer). Applies the next time the force layout runs.' }),
     check('Weights', view.getConfig().weight.show !== 'never', (v) => { view.setConfig({ weight: { show: v ? 'auto' : 'never' } }); }),
+    check('3D true colors', view.getConfig().render.trueColors, (v) => { view.setConfig({ render: { trueColors: v } }); }),
+    h('p', { class: 'ed-hint', textContent: 'True colors draw 3D nodes without shading, so the colors on screen equal the node colors.' }),
     check('Group legend', view.getConfig().ui.legend, (v) => { view.setConfig({ ui: { legend: v } }); }),
     check('Perf. stats', view.getConfig().ui.stats, (v) => { view.setConfig({ ui: { stats: v } }); }),
     check('Width by weight', view.getConfig().edge.widthByWeight.enabled, (v) => { view.setConfig({ edge: { widthByWeight: { enabled: v } } }); }),

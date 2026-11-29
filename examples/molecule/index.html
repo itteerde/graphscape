@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Molecules as graphs: Graphscape</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #0e1218; color: #dfe5ec; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 14px; border-bottom: 1px solid #2a3340; }
+    h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    label { display: inline-flex; align-items: center; gap: 6px; }
+    select, button { height: 30px; padding: 0 10px; font: inherit; color: inherit; background: #161c25; border: 1px solid #38455a; border-radius: 4px; cursor: pointer; }
+    select:hover, button:hover { border-color: #ffa94d; }
+    :focus-visible { outline: 2px solid #ffa94d; outline-offset: 1px; }
+    #info { padding: 8px 14px; border-bottom: 1px solid #2a3340; font-size: 13px; }
+    #info b { font-size: 14px; }
+    #info .muted { opacity: 0.7; }
+    #info code { font: 12px ui-monospace, Consolas, monospace; user-select: all; word-break: break-all; }
+    #graph { flex: 1; min-height: 320px; }
+    noscript, #error { padding: 14px; color: #ff8a8a; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Molecules as graphs</h1>
+    <label>Molecule <select id="mol" aria-label="Molecule"></select></label>
+    <label><input id="noh" type="checkbox" /> Hide hydrogens</label>
+    <button id="relayout" type="button" title="Run the force layout again (or drag atoms by hand)">Re-run layout</button>
+  </header>
+  <div id="info"></div>
+  <div id="graph"></div>
+  <div id="error" hidden></div>
+  <noscript>This page needs JavaScript.</noscript>
+
+  <!-- molecules.js holds the atom and bond graphs (generated from SMILES by build-molecules.mjs) -->
+  <script src="molecules.js"></script>
+  <!-- Next to this file in the packaged zip; in the project it is the built bundle. -->
+  <script src="../../dist/standalone/graphscape.standalone.js"></script>
+  <script>
+    if (typeof Graphscape === 'undefined' || !window.MOLECULES) {
+      const e = document.getElementById('error');
+      e.hidden = false;
+      e.textContent = 'graphscape.standalone.js or molecules.js could not be loaded. In the project run "npm run build:standalone" first.';
+    } else {
+      // Colors follow the usual CPK convention for elements; sizes roughly follow atomic radii.
+      const ELEMENTS = {
+        Hydrogen: ['#ffffff', 6], Carbon: ['#8c929a', 10], Nitrogen: ['#4a6cff', 10.5], Oxygen: ['#ff3b30', 10.5],
+        Sulfur: ['#ffe033', 13], Phosphorus: ['#ff9a1f', 13], Fluorine: ['#9be35a', 9.5], Chlorine: ['#2fe02f', 12.5],
+        Bromine: ['#b0352b', 14], Iodine: ['#a020b0', 15], Boron: ['#ffb5b5', 10],
+      };
+      const view = new Graphscape.GraphView(document.getElementById('graph'), {
+        theme: 'dark',
+        dimension: '3d',
+        background: { color: '#0e1218', gradientTo: '#18202b' },
+        camera: { rotation: 'free' },                       // trackball: turn the molecule around any axis
+        groups: { colors: Object.fromEntries(Object.entries(ELEMENTS).map(([name, [color]]) => [name, color])) },
+        rules: Object.entries(ELEMENTS).map(([name, [, size]]) => ({ target: 'node', match: { group: name }, style: { size, borderWidth: 0.5 } })),
+        node: { borderColor: '#0b0e11' },
+        edge: { color: '#b4bdc9', width: 2, opacity: 0.9, arrows: false, widthByWeight: { enabled: true, min: 1.5, max: 6 } },
+        weight: { show: 'never' },
+        label: { mode: 'screen', size: 12, gap: 2 },        // element symbols stay readable while zooming
+        layout: { name: 'force', idealLength: 22, gravity: 0.02 },   // all bonds about equally long; the bond order shows as line width
+        interaction: { openLinks: 'never' },
+        ui: { fullscreen: true, legend: true, search: true, help: true },
+      });
+
+      const select = document.getElementById('mol');
+      const noh = document.getElementById('noh');
+      const info = document.getElementById('info');
+      MOLECULES.forEach((m, i) => select.add(new Option(`${m.name}  (${m.formula})`, String(i))));
+
+      function show(i) {
+        const m = MOLECULES[i];
+        view.load(m.graph);
+        view.setGroupVisible('Hydrogen', !noh.checked);
+        info.replaceChildren();
+        const title = document.createElement('div');
+        const name = document.createElement('b');
+        name.textContent = m.name;
+        title.append(name, ` ${m.formula}, ${m.atoms} atoms, ${m.bonds} bonds. `);
+        const note = document.createElement('span');
+        note.className = 'muted';
+        note.textContent = m.note;
+        title.append(note);
+        const smiles = document.createElement('div');
+        smiles.className = 'muted';
+        smiles.append('SMILES: ');
+        const code = document.createElement('code');
+        code.textContent = m.smiles;
+        smiles.append(code);
+        info.append(title, smiles);
+      }
+
+      select.addEventListener('change', () => show(Number(select.value)));
+      noh.addEventListener('change', () => view.setGroupVisible('Hydrogen', !noh.checked));
+      view.on('groupvisibility', ({ hidden }) => { noh.checked = hidden.includes('Hydrogen'); });   // the legend's eye works too
+      document.getElementById('relayout').addEventListener('click', () => view.runLayout('force'));
+      show(0);
+    }
+  </script>
+</body>
+</html>
