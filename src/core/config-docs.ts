@@ -143,6 +143,8 @@ export const CONFIG_DOCS: Record<string, string> = {
   ui: 'Buttons, tooltip and panel around the canvas.',
   'ui.controls': 'Zoom, fit and 2D/3D buttons.',
   'ui.search': 'Search box in the corner: finds and selects nodes and whole groups while you type (see search).',
+  'ui.legend': 'Legend of the node groups in the bottom left corner (shown with two or more groups). Click a group to select it, Shift+click to add it, the eye hides or shows it.',
+  'ui.stats': 'Performance overlay in the top right corner: frames per second while rendering, CPU time per frame, draw calls, triangles, layout and rebuild times, and a benchmark button. For measuring changes.',
   'ui.help': 'Help button (question mark) that lists the controls of this view, including the link gesture and full screen.',
   'ui.fullscreen': 'Full screen / back button (the usual corner icon). Set false to remove it.',
   'ui.injectStyles': 'Inject the default CSS once. Set false to ship your own (the class names start with "gs-").',

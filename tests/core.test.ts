@@ -505,6 +505,17 @@ describe('help lines', () => {
     expect(text(createConfig({ interaction: { openLinks: 'never' } }))).not.toContain('Open the linked page');
     expect(text(createConfig({ ui: { search: false, fullscreen: false } }))).not.toContain('Search box');
     expect(text(createConfig({ interaction: { gizmo: true } }))).toContain('handles');
+    expect(text()).toContain('Group legend');
+    expect(text(createConfig({ ui: { legend: false } }))).not.toContain('Group legend');
     expect(text(createConfig())).not.toContain('handles');
+  });
+});
+
+describe('legend and stats options', () => {
+  it('shows the legend by default and keeps the stats overlay off', () => {
+    const c = createConfig();
+    expect(c.ui.legend).toBe(true);
+    expect(c.ui.stats).toBe(false);
+    expect(createConfig({ ui: { stats: true } }).ui.stats).toBe(true);
   });
 });

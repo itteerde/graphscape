@@ -160,6 +160,10 @@ export interface GraphscapeConfig {
     controls: boolean;
     /** Search box in the corner: finds and selects nodes and groups while typing. */
     search: boolean;
+    /** Legend of the node groups (colors, counts): click selects a group, the eye hides it. Shown when there are two or more groups. */
+    legend: boolean;
+    /** Performance overlay: CPU time per frame, draw calls, layout and rebuild times, benchmark button. */
+    stats: boolean;
     /** Help button (question mark) that lists the controls of this view. */
     help: boolean;
     /** Full screen / back button in the corner (on by default; set false to remove it). */
@@ -210,6 +214,8 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
   ui: {
     controls: true,
     search: true,
+    legend: true,
+    stats: false,
     help: true,
     fullscreen: true,
     injectStyles: true,

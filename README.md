@@ -490,6 +490,31 @@ Matchers: `id`, `group`, `tag`, `prop: [key, value]` (all given keys must match)
 | `layout.gravity` / `direction` / `seed` | `0.05` / `TB` / `1` | `direction` is `TB` or `LR` for `tree` and `layered` |
 | `layout.autoRun` | `true` | run the layout when loaded nodes have no coordinates |
 
+### Groups: legend, selection, visibility
+
+With two or more node groups a **legend** appears in the bottom left corner (`ui.legend`, collapsible): colour, name and node count per group, plus *No group* when only some nodes have a group.
+
+* **Click** a row to select all nodes of the group (click again to deselect); **Shift/Ctrl-click** adds or removes it; the row is outlined while its group is selected. A selected group can then be moved, recolored or edited together (in the editor: inspector, gizmo).
+* The **eye** hides or shows the group. Hidden nodes and every edge that touches them are not drawn, cannot be picked and are dropped from the selection; the graph data is untouched, and layouts still place hidden nodes.
+* The search box selects groups too: `group:Sales`.
+* From code: `view.getGroups()`, `view.selectGroup(name | null, additive?)`, `view.setGroupVisible(name | null, visible)`, event `groupvisibility`. `null` stands for nodes without a group.
+
+### Performance overlay and benchmark
+
+`ui.stats: true` (editor: *Graph* panel, *Perf. stats*) shows an overlay in the top right corner, refreshed twice a second:
+
+| Line | Meaning |
+| --- | --- |
+| fps / idle | frames rendered in the last second; the view draws only when something changes, so it says *idle* otherwise |
+| CPU per frame | milliseconds the browser's main thread spent per frame (average and worst of the last 120), split into *update* (our code: layout step, buffers, labels) and *render* (submitting the draw calls). GPU time is not included |
+| draw calls, triangles, geometries, textures | from the renderer; draw calls stay small because nodes, arrows and edges are instanced or bucketed |
+| nodes, edges | what is on screen (hidden groups excluded) |
+| layout | running or idle, milliseconds per step, cooling `alpha` |
+| last rebuild, last position update | the cost of rebuilding the scene after a structure change, and of one position update |
+| GPU | renderer string reported by the browser |
+
+**Run benchmark** moves the camera for four seconds, two seconds alone and two seconds together with position updates every frame (what a running layout costs), and reports fps, frame time (average, 95th percentile, worst), and the CPU split. The browser caps fps at the display refresh rate, so for performance work compare the **CPU milliseconds**: they show how much headroom is left. `await view.runBenchmark(4)` returns the same numbers for scripts and tests. Typical use: run it before and after a change on the same graph (`examples/large-network.html` has 1200 nodes) and in the same browser window size.
+
 ### Search and help
 
 | Key | Default | Meaning |
@@ -519,6 +544,8 @@ Matchers: `id`, `group`, `tag`, `prop: [key, value]` (all given keys must match)
 | --- | --- |
 | `ui.controls` | zoom, fit and 2D/3D buttons (default `true`) |
 | `ui.search` / `ui.help` | search box and help button, see [Search and help](#search-and-help) |
+| `ui.legend` | group legend (default `true`), see [Groups](#groups-legend-selection-visibility) |
+| `ui.stats` | performance overlay (default `false`), see [Performance overlay](#performance-overlay-and-benchmark) |
 | `ui.fullscreen` | full screen / back icon button in the corner (default `true`, the familiar four-corners icon); set `false` to remove it. `view.toggleFullscreen()` does the same from code |
 | `ui.injectStyles` | inject the default CSS once; set `false` to ship your own (`defaultCss` exports the text) |
 | `ui.cssVars` | map of CSS custom properties set on the view as `--gs-<name>`: `font`, `panel-bg`, `panel-fg`, `panel-border`, `accent`, `radius` |
@@ -561,6 +588,8 @@ view.stopLayout(); view.isLayoutRunning;
 view.fit(ids?); view.zoomBy(1.4); view.resize();      // fit(ids) frames only those nodes
 view.search('group:Sales', { select?, fit? }): SearchResult; view.clearSearch(); view.focusSearch();
 view.toggleHelp();
+view.getGroups(); view.selectGroup(name | null, additive?); view.setGroupVisible(name | null, visible);
+view.setStatsVisible(true); view.toggleStats(); view.runBenchmark(4): Promise<{ camera, updates }>;
 view.toggleFullscreen(force?): Promise<void>; view.isFullscreen;
 
 view.getSelection(); view.setSelection({ nodes, edges }); view.selectAll(); view.clearSelection();
@@ -576,7 +605,7 @@ const off = view.on(name, handler);               // returns an unsubscribe func
 
 ### Events
 
-(`search` is new: `{ query, ids, tooShort }`, fired by the search box and by `view.search()`.)
+(`search`: `{ query, ids, tooShort }`, fired by the search box and by `view.search()`. `groupvisibility`: `{ hidden }`, names of the hidden groups, `null` for nodes without a group.)
 
 | Event | Payload |
 | --- | --- |
@@ -634,7 +663,7 @@ g.setPositions(computeLayout(g, 'tree', { direction: 'LR' }));   // headless lay
 
 ## Testing and development
 
-* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
+* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
 * The three.js view and the editor have **no automated tests**; they are covered by type checking and manual use. A short manual check after changes: load the samples, drag a node, box select, add and connect nodes, undo/redo, switch 2D/3D and both rotation schemes, use the gizmo in all three modes, run each layout, toggle full screen, open a link in each `links.target`.
 * Types: `npm run typecheck`. Keep `src/core` free of DOM and three.js imports so it stays testable in Node.
 * The editor only uses the public library API, so anything it does can be done from your own page.
@@ -674,6 +703,8 @@ No other runtime dependencies: XML/GraphML, GML, DOT and CSV parsing, the layout
 
 * Interactive size: a few thousand nodes with animation, larger graphs for static viewing (see [Performance](#architecture-and-performance)).
 * Edges are hit-tested only up to `interaction.pickLimit` edges.
+* Hiding a group hides nodes and their edges on screen only; layouts, search and the data still contain them.
+* The performance numbers are CPU times; GPU time is not measured.
 * The search looks at nodes only (not edges) and is an exact substring search, not a fuzzy one.
 * Overwriting files needs Chrome, Edge or Opera; other browsers download copies.
 * In 3D, self loops lie in the XY plane and shapes are fixed solids (no per-node rotation yet).

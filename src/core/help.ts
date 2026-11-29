@@ -24,6 +24,7 @@ export function helpLines(cfg: GraphscapeConfig, mac = false): HelpLine[] {
     lines.push({ keys: `${g} on a badge item`, text: 'Open the linked page' });
     if (cfg.links.chip) lines.push({ keys: `Select it, then "${cfg.links.chipLabel}"`, text: 'Open the page without a modifier key' });
   }
+  if (cfg.ui.legend) lines.push({ keys: 'Group legend', text: 'Click selects a group, Shift+click adds it, the eye hides or shows it' });
   if (cfg.ui.search) lines.push({ keys: 'Search box', text: 'Find and select nodes while typing; Enter zooms to them. group:Sales, tag:x, id:n1 search one field' });
   if (cfg.ui.controls) lines.push({ keys: '+  \u2212  Fit  2D/3D', text: 'Zoom in, zoom out, fit the graph, switch 2D / 3D' });
   if (cfg.ui.fullscreen) lines.push({ keys: 'Full screen button', text: 'Full screen; Esc leaves it' });

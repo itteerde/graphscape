@@ -27,6 +27,26 @@ interface CamControls {
 }
 
 export type Tool = 'select' | 'connect';
+
+/** Result of one benchmark phase (see `view.runBenchmark`). */
+export interface BenchPhase {
+  frames: number;
+  /** Display-limited: rendering is capped at the refresh rate. Look at the CPU times for the headroom. */
+  fps: number;
+  frameMsAvg: number;
+  frameMsP95: number;
+  frameMsMax: number;
+  updateMsAvg: number;
+  renderMsAvg: number;
+}
+export interface BenchmarkResult {
+  /** Camera moves, nothing else changes (panning, zooming, orbiting). */
+  camera: BenchPhase;
+  /** Camera moves and all positions update every frame (a running layout, dragging many nodes). */
+  updates: BenchPhase;
+}
+
+const NO_GROUP = '\u0000';
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
 export interface Selection {
   nodes: string[];
@@ -53,6 +73,8 @@ export interface ViewEvents {
   dimensionchange: { dimension: Dimension };
   fullscreenchange: { fullscreen: boolean };
   gizmomode: { mode: GizmoMode };
+  /** Groups hidden through the legend or `setGroupVisible` (null stands for nodes without a group). */
+  groupvisibility: { hidden: (string | null)[] };
   /** Fired by the search box and by `view.search()`. */
   search: { query: string; ids: string[]; tooShort: boolean };
 }
@@ -109,6 +131,7 @@ type Drag =
 
 const ORTHO_HEIGHT = 400;
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 type Axis = 'x' | 'y' | 'z';
 const AXIS_INDEX: Record<Axis, number> = { x: 0, y: 1, z: 2 };
 const AXIS_COLOR: Record<Axis, string> = { x: '#e03131', y: '#2f9e44', z: '#1c7ed6' };
@@ -188,6 +211,17 @@ export class GraphView {
   private controlsEl: HTMLDivElement | null = null;
   private dimButton: HTMLButtonElement | null = null;
   private fsButton: HTMLButtonElement | null = null;
+  private hiddenGroups = new Set<string>();
+  private legendEl: HTMLDivElement | null = null;
+  private legendRows: { key: string; ids: string[]; row: HTMLElement }[] = [];
+  private legendCollapsed = false;
+  private statsEl: HTMLDivElement | null = null;
+  private statsText: HTMLElement | null = null;
+  private statsTimer = 0;
+  private benchText = '';
+  private benchmarking = false;
+  private gpuName: string | null = null;
+  private perf = { n: 0, update: new Float32Array(120), render: new Float32Array(120), stamps: [] as number[], rebuildMs: 0, positionsMs: 0, stepMs: 0 };
   private searchIndex: NodeSearchIndex | null = null;
   private searchEl: HTMLDivElement | null = null;
   private searchInput: HTMLInputElement | null = null;
@@ -258,7 +292,9 @@ export class GraphView {
     this.setupCamera();
     this.buildControls();
     this.buildSearch();
+    this.buildStats();
     this.applyAppearance();
+    this.events.on('selection', () => this.updateLegendSelection());
 
     this.root.addEventListener('pointerdown', this.onPointerDown, true);
     this.root.addEventListener('pointermove', this.onPointerMove);
@@ -352,6 +388,7 @@ export class GraphView {
     this.applyAppearance();
     this.buildControls();
     this.buildSearch();
+    this.buildStats();
     this.closeHelp();
     this.setupGizmo();
     this.dirtyStructure = true;
@@ -671,6 +708,7 @@ export class GraphView {
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
     this.container.classList.remove('gs-pseudo-fullscreen');
     this.setAxisGuide(null);
+    window.clearInterval(this.statsTimer);
     this.disposeGizmo();
     this.disposeControls();
     this.clearScene();
@@ -847,8 +885,13 @@ export class GraphView {
   };
 
   private frame(): void {
+    const t0 = performance.now();
     if (this.sim) this.stepSimulation();
-    if (this.dirtyStructure) this.rebuildStructure();
+    if (this.dirtyStructure) {
+      const r0 = performance.now();
+      this.rebuildStructure();
+      this.perf.rebuildMs = performance.now() - r0;
+    }
     if (this.pendingFit) {
       this.pendingFit = false;
       this.fit();
@@ -857,7 +900,11 @@ export class GraphView {
       this.pendingLayout = false;
       void this.runLayout();
     }
-    if (this.dirtyPositions) this.updatePositions();
+    if (this.dirtyPositions) {
+      const p0 = performance.now();
+      this.updatePositions();
+      this.perf.positionsMs = performance.now() - p0;
+    }
     if (this.dirtyNodes) {
       this.dirtyNodes = false;
       this.updateNodeInstances();
@@ -877,7 +924,19 @@ export class GraphView {
       this.headlight.target.position.copy(this.controls.target);
       this.headlight.target.updateMatrixWorld();
     }
+    const t1 = performance.now();
     this.renderer.render(this.scene, this.camera);
+    this.recordFrame(t0, t1, performance.now());
+  }
+
+  private recordFrame(t0: number, t1: number, t2: number): void {
+    const p = this.perf;
+    const i = p.n % 120;
+    p.update[i] = t1 - t0;
+    p.render[i] = t2 - t1;
+    p.n++;
+    p.stamps.push(t2);
+    while (p.stamps.length && t2 - p.stamps[0] > 1000) p.stamps.shift();
   }
 
   private stepSimulation(): void {
@@ -889,8 +948,10 @@ export class GraphView {
       const nd = this._graph.getNode(id);
       if (nd) sim.pin(id, [nd.x ?? 0, nd.y ?? 0, nd.z ?? 0]);
     }
+    const s0 = performance.now();
     for (let i = 0; i < steps; i++) sim.step();
     sim.commit(this._graph);
+    this.perf.stepMs = performance.now() - s0;
     if (sim.alpha < 0.02) this.stopLayout(true);
   }
 
@@ -1000,6 +1061,7 @@ export class GraphView {
     const groups = buildGroupIndex(g);
     const byLayer = new Map<string, NodeInfo[]>();
     for (const n of g.nodes) {
+      if (this.hiddenGroups.has(n.group ?? NO_GROUP)) continue;
       const style = resolveNodeStyle(n, cfg, groups);
       const ext = geometry.nodeExtents(style.shape, style.size, cfg.node.aspect, dim3);
       const info: NodeInfo = {
@@ -1070,6 +1132,7 @@ export class GraphView {
     const bucketMap = new Map<string, Bucket>();
     let arrows = 0;
     for (const e of g.edges) {
+      if (!this.nodeInfo.has(e.source) || !this.nodeInfo.has(e.target)) continue; // an end is hidden
       const weight = g.weightOf(e);
       const style = resolveEdgeStyle(e, weight, cfg, { min, max });
       const self = e.source === e.target;
@@ -1128,9 +1191,12 @@ export class GraphView {
       for (const info of this.edgeInfo.values()) if (resolveUrl(info.edge.url, cfg.links)) info.badge = this.makeSprite(img, 6);
     }
 
+    for (const id of [...this.selNodes]) if (!this.nodeInfo.has(id)) this.selNodes.delete(id);
+    for (const id of [...this.selEdges]) if (!this.edgeInfo.has(id)) this.selEdges.delete(id);
     this.dirtyPositions = false;
     this.dirtyNodes = this.dirtyEdges = false;
     this.updatePositions();
+    this.updateLegend();
   }
 
   private edgeText(info: EdgeInfo): string {
@@ -1573,6 +1639,278 @@ export class GraphView {
     this.syncGizmo();
     this.events.emit('nodedragend', { ids });
     this.requestRender();
+  }
+
+  // ------------------------------------------------------------------ groups: legend, selection, visibility
+
+  /** The node groups in order of first appearance; `name` is null for nodes without a group. */
+  getGroups(): { name: string | null; count: number; color: string; visible: boolean }[] {
+    return this.groupList().map((g) => ({ name: g.key === NO_GROUP ? null : g.key, count: g.ids.length, color: g.color, visible: !this.hiddenGroups.has(g.key) }));
+  }
+
+  /** Selects all visible nodes of a group (null: nodes without a group). With `additive` the group is added or, if already selected, removed. */
+  selectGroup(group: string | null, additive = false): void {
+    const key = group ?? NO_GROUP;
+    this.searchActive = false;
+    if (this.hiddenGroups.has(key)) return;
+    const ids = this._graph.nodes.filter((n) => (n.group ?? NO_GROUP) === key).map((n) => n.id);
+    const current = new Set(this.selNodes);
+    const allIn = ids.length > 0 && ids.every((id) => current.has(id));
+    if (additive) {
+      for (const id of ids) {
+        if (allIn) current.delete(id);
+        else current.add(id);
+      }
+      this.setSelection({ nodes: [...current] });
+    } else if (allIn && current.size === ids.length) this.setSelection({});
+    else this.setSelection({ nodes: ids });
+  }
+
+  setGroupVisible(group: string | null, visible: boolean): void {
+    const key = group ?? NO_GROUP;
+    if (visible !== this.hiddenGroups.has(key)) return;
+    if (visible) this.hiddenGroups.delete(key);
+    else this.hiddenGroups.add(key);
+    this.dirtyStructure = true;
+    this.requestRender();
+    this.events.emit('groupvisibility', { hidden: [...this.hiddenGroups].map((k) => (k === NO_GROUP ? null : k)) });
+  }
+
+  private groupList(): { key: string; name: string; ids: string[]; color: string }[] {
+    const g = this._graph;
+    const idx = buildGroupIndex(g);
+    const map = new Map<string, { key: string; name: string; ids: string[]; first: NodeData }>();
+    for (const n of g.nodes) {
+      const key = n.group ?? NO_GROUP;
+      let e = map.get(key);
+      if (!e) {
+        e = { key, name: n.group ?? 'No group', ids: [], first: n };
+        map.set(key, e);
+      }
+      e.ids.push(n.id);
+    }
+    const list = [...map.values()];
+    list.sort((a, b) => (a.key === NO_GROUP ? 1 : 0) - (b.key === NO_GROUP ? 1 : 0));
+    return list.map((e) => ({ key: e.key, name: e.name, ids: e.ids, color: resolveNodeStyle(e.first, this.config, idx).color }));
+  }
+
+  private updateLegend(): void {
+    this.legendEl?.remove();
+    this.legendEl = null;
+    this.legendRows = [];
+    if (!this.config.ui.legend) return;
+    const groups = this.groupList();
+    if (groups.length < 2) return;
+    const box = document.createElement('div');
+    box.className = 'gs-legend gs-ui';
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'gs-legend-head';
+    const list = document.createElement('div');
+    list.className = 'gs-legend-list';
+    const setCollapsed = (c: boolean): void => {
+      this.legendCollapsed = c;
+      list.hidden = c;
+      head.textContent = `${c ? '\u25b8' : '\u25be'} Groups (${groups.length})`;
+      head.setAttribute('aria-expanded', String(!c));
+    };
+    head.addEventListener('click', () => setCollapsed(!this.legendCollapsed));
+    for (const g of groups) {
+      const item = document.createElement('div');
+      item.className = 'gs-legend-item';
+      const hidden = this.hiddenGroups.has(g.key);
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'gs-legend-row' + (hidden ? ' gs-off' : '');
+      row.title = hidden ? `${g.name} is hidden` : `Select ${g.name} (Shift+click adds)`;
+      const dot = document.createElement('i');
+      dot.style.background = g.color;
+      const name = document.createElement('span');
+      name.className = 'gs-legend-name';
+      name.textContent = g.name;
+      const count = document.createElement('span');
+      count.className = 'gs-legend-count';
+      count.textContent = String(g.ids.length);
+      row.append(dot, name, count);
+      row.addEventListener('click', (e) => this.selectGroup(g.key === NO_GROUP ? null : g.key, e.shiftKey || e.ctrlKey || e.metaKey));
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.className = 'gs-legend-eye';
+      const open = 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z';
+      const shut = 'M3 3l18 18M10.6 6.2A9.6 9.6 0 0112 6c6 0 10 6 10 6a17 17 0 01-3.2 3.7M6.6 7.6A17 17 0 002 12s4 7 10 7a9.4 9.4 0 004.4-1.1';
+      eye.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${hidden ? shut : open}"/></svg>`;
+      const label = hidden ? `Show ${g.name}` : `Hide ${g.name}`;
+      eye.title = label;
+      eye.setAttribute('aria-label', label);
+      eye.addEventListener('click', () => this.setGroupVisible(g.key === NO_GROUP ? null : g.key, hidden));
+      item.append(row, eye);
+      list.appendChild(item);
+      this.legendRows.push({ key: g.key, ids: g.ids, row });
+    }
+    box.append(head, list);
+    setCollapsed(this.legendCollapsed);
+    this.root.appendChild(box);
+    this.legendEl = box;
+    this.updateLegendSelection();
+  }
+
+  /** Marks the groups whose nodes are all selected. */
+  private updateLegendSelection(): void {
+    for (const r of this.legendRows) {
+      const on = !this.hiddenGroups.has(r.key) && r.ids.length > 0 && r.ids.every((id) => this.selNodes.has(id));
+      r.row.classList.toggle('gs-on', on);
+      r.row.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  // ------------------------------------------------------------------ performance overlay and benchmark
+
+  setStatsVisible(visible: boolean): void {
+    this.setConfig({ ui: { stats: visible } });
+  }
+
+  toggleStats(): void {
+    this.setStatsVisible(!this.config.ui.stats);
+  }
+
+  private buildStats(): void {
+    window.clearInterval(this.statsTimer);
+    this.statsEl?.remove();
+    this.statsEl = this.statsText = null;
+    if (!this.config.ui.stats) return;
+    const box = document.createElement('div');
+    box.className = 'gs-stats gs-ui';
+    const pre = document.createElement('pre');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gs-btn';
+    btn.textContent = 'Run benchmark';
+    btn.title = 'Moves the camera for a few seconds, first alone, then together with position updates every frame';
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      this.benchText = 'benchmark running ...';
+      void this.runBenchmark(4).then((r) => {
+        const f = (p: BenchPhase): string => `${p.fps.toFixed(0)} fps (display capped), frame ${p.frameMsAvg.toFixed(1)} avg / ${p.frameMsP95.toFixed(1)} p95 / ${p.frameMsMax.toFixed(1)} max ms, CPU update ${p.updateMsAvg.toFixed(2)} + render ${p.renderMsAvg.toFixed(2)} ms`;
+        this.benchText = `camera only:  ${f(r.camera)}\nwith updates: ${f(r.updates)}`;
+        btn.disabled = false;
+      });
+    });
+    box.append(pre, btn);
+    this.root.appendChild(box);
+    this.statsEl = box;
+    this.statsText = pre;
+    this.statsTimer = window.setInterval(() => this.renderStats(), 500);
+    this.renderStats();
+  }
+
+  private renderStats(): void {
+    const el = this.statsText;
+    if (!el) return;
+    const p = this.perf;
+    const n = Math.min(p.n, 120);
+    let upd = 0;
+    let rnd = 0;
+    let max = 0;
+    for (let i = 0; i < n; i++) {
+      upd += p.update[i];
+      rnd += p.render[i];
+      max = Math.max(max, p.update[i] + p.render[i]);
+    }
+    const now = performance.now();
+    const live = p.stamps.length > 0 && now - p.stamps[p.stamps.length - 1] < 600;
+    const info = this.renderer.info;
+    if (this.gpuName === null) {
+      const gl = this.renderer.getContext();
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      this.gpuName = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+    }
+    const fmt = (x: number): string => x.toFixed(x < 10 ? 2 : 1);
+    const lines = [
+      live ? `${p.stamps.length} fps` : 'idle (draws only when something changes)',
+      `CPU per frame  ${fmt(n ? (upd + rnd) / n : 0)} ms avg, ${fmt(max)} max`,
+      `  update ${fmt(n ? upd / n : 0)}   render ${fmt(n ? rnd / n : 0)}`,
+      `draw calls ${info.render.calls}   triangles ${info.render.triangles.toLocaleString()}`,
+      `nodes ${this.nodeInfo.size}   edges ${this.edgeInfo.size}   geometries ${info.memory.geometries}   textures ${info.memory.textures}`,
+      `layout ${this.sim ? `running, step ${fmt(p.stepMs)} ms, alpha ${this.sim.alpha.toFixed(2)}` : 'idle'}`,
+      `last rebuild ${fmt(p.rebuildMs)} ms   last position update ${fmt(p.positionsMs)} ms`,
+      `GPU ${this.gpuName}`,
+    ];
+    if (this.benchText) lines.push('', this.benchText);
+    el.textContent = lines.join('\n');
+  }
+
+  /**
+   * Moves the camera for `seconds` (half of it alone, half together with position updates every frame, which is what a
+   * running layout costs) and reports frame times. The browser caps fps at the refresh rate; compare the CPU times.
+   */
+  async runBenchmark(seconds = 4): Promise<BenchmarkResult> {
+    if (this.benchmarking) throw new Error('A benchmark is already running');
+    this.benchmarking = true;
+    this.stopLayout();
+    const cam = this.camera;
+    const saved = { pos: cam.position.clone(), zoom: this.ortho.zoom, target: this.controls.target.clone() };
+    try {
+      const camera = await this.benchPhase((seconds * 1000) / 2, false);
+      const updates = await this.benchPhase((seconds * 1000) / 2, true);
+      return { camera, updates };
+    } finally {
+      cam.position.copy(saved.pos);
+      this.ortho.zoom = saved.zoom;
+      this.ortho.updateProjectionMatrix();
+      this.controls.target.copy(saved.target);
+      this.controls.update();
+      this.benchmarking = false;
+      this.requestRender();
+    }
+  }
+
+  private benchPhase(ms: number, forceUpdates: boolean): Promise<BenchPhase> {
+    return new Promise((resolve) => {
+      const dts: number[] = [];
+      const upd: number[] = [];
+      const rnd: number[] = [];
+      const baseZoom = this.ortho.zoom;
+      const start = performance.now();
+      let last = 0;
+      let angle = 0;
+      const done = (): void => {
+        const sorted = [...dts].sort((a, b) => a - b);
+        const avg = (a: number[]): number => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
+        const frameAvg = avg(dts);
+        resolve({
+          frames: dts.length,
+          fps: frameAvg ? 1000 / frameAvg : 0,
+          frameMsAvg: frameAvg,
+          frameMsP95: sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : 0,
+          frameMsMax: sorted.length ? sorted[sorted.length - 1] : 0,
+          updateMsAvg: avg(upd),
+          renderMsAvg: avg(rnd),
+        });
+      };
+      const tick = (ts: number): void => {
+        if (this.disposed) return done();
+        if (last) dts.push(ts - last);
+        last = ts;
+        angle += 0.04;
+        if (this.config.dimension === '2d') {
+          this.ortho.zoom = baseZoom * (1 + 0.15 * Math.sin(angle));
+          this.ortho.updateProjectionMatrix();
+        } else {
+          const off = this.tmpV.copy(this.persp.position).sub(this.controls.target);
+          off.applyAxisAngle(Y_AXIS, 0.02);
+          this.persp.position.copy(this.controls.target).add(off);
+        }
+        this.dirtyLabels = true;
+        if (forceUpdates) this.dirtyPositions = true;
+        this.frame();
+        const i = (this.perf.n - 1) % 120;
+        upd.push(this.perf.update[i]);
+        rnd.push(this.perf.render[i]);
+        if (performance.now() - start < ms) requestAnimationFrame(tick);
+        else done();
+      };
+      requestAnimationFrame(tick);
+    });
   }
 
   // ------------------------------------------------------------------ search and help

@@ -599,6 +599,8 @@ function renderGraphPanel(): void {
     select('Force weights', view.getConfig().layout.weightMode, [['ignore', 'Ignore weights'], ['closer', 'Heavier = shorter'], ['longer', 'Heavier = longer']], (v) => view.setConfig({ layout: { weightMode: v as 'ignore' | 'closer' | 'longer' } })),
     h('p', { class: 'ed-hint', textContent: 'Edge weights as lengths in the force layout: similarity (heavier = shorter) or distance (heavier = longer). Applies the next time the force layout runs.' }),
     check('Weights', view.getConfig().weight.show !== 'never', (v) => { view.setConfig({ weight: { show: v ? 'auto' : 'never' } }); }),
+    check('Group legend', view.getConfig().ui.legend, (v) => { view.setConfig({ ui: { legend: v } }); }),
+    check('Perf. stats', view.getConfig().ui.stats, (v) => { view.setConfig({ ui: { stats: v } }); }),
     check('Width by weight', view.getConfig().edge.widthByWeight.enabled, (v) => { view.setConfig({ edge: { widthByWeight: { enabled: v } } }); }),
     h('h3', { class: 'ed-section', textContent: 'Skin and configuration' }),
     h('p', { class: 'ed-hint', textContent: 'Every option with an explanation, as JSON with comments. Edit and apply it, or save it as the skin file of your website.' }),
