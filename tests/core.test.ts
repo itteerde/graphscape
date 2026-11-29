@@ -1,7 +1,7 @@
 import classesGraphml from '../public/samples/classes.graphml?raw';
 import { describe, expect, it } from 'vitest';
 import {
-  Graph, computeLayout, generateMixedNetwork, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
+  Graph, computeLayout, generateMixedNetwork, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
   resolveNodeStyle, buildGroupIndex, resolveUrl, serializeGraph, ForceSimulation, undocumentedConfigPaths,
   type GraphData, type GraphFormat,
 } from '../src/core/index';
@@ -541,5 +541,102 @@ describe('colors as #RRGGBB', () => {
     expect(hexToRgb('#4E79A7')).toEqual([78, 121, 167]);
     expect(hexToRgb('4E79A7')).toBeNull();
     expect(createConfig().render.trueColors).toBe(false);
+  });
+});
+
+describe('automatic outline color', () => {
+  it('defaults to "auto" in the light and dark themes and stays settable', () => {
+    expect(createConfig().node.borderColor).toBe('auto');
+    expect(createConfig({ theme: 'dark' }).node.borderColor).toBe('auto');
+    expect(createConfig({ theme: 'blueprint' }).node.borderColor).toBe('#f4d35e');
+    expect(createConfig({ node: { borderColor: '#000000' } }).node.borderColor).toBe('#000000');
+    const g = new Graph(sample());
+    const style = resolveNodeStyle(g.getNode('b')!, createConfig(), buildGroupIndex(g));
+    expect(style.borderColor).toBe('auto');
+  });
+});
+
+describe('applying a skin file keeps its theme', () => {
+  it('keeps "dark" from a partial skin and drops values equal to the defaults', () => {
+    const skin = { theme: 'dark', node: { borderWidth: 0.3, size: 14 }, interaction: { openLinks: 'ctrl-click' }, camera: { rotation: 'free' } };
+    const user = minimalUserConfig(skin as never);
+    expect(user.theme).toBe('dark');
+    expect(createConfig(user).background.color).toBe('#14181d');
+    expect(user.node).toEqual({ borderWidth: 0.3 });
+    expect(user.camera).toEqual({ rotation: 'free' });
+  });
+
+  it('survives a round trip of the full configuration text of a non-default theme', () => {
+    const full = createConfig({ theme: 'blueprint', edge: { width: 3 } });
+    const user = minimalUserConfig(JSON.parse(JSON.stringify(full)));
+    expect(user.theme).toBe('blueprint');
+    expect(JSON.stringify(createConfig(user))).toBe(JSON.stringify(full));
+  });
+
+  it('merges presets underneath, and lets the file override them', () => {
+    const presets = { interaction: { gizmo: true }, ui: { fullscreen: false } };
+    const kept = minimalUserConfig({ theme: 'dark' } as never, presets as never);
+    expect(createConfig(kept).interaction.gizmo).toBe(true);
+    expect(createConfig(kept).ui.fullscreen).toBe(false);
+    const off = minimalUserConfig({ interaction: { gizmo: false } } as never, presets as never);
+    expect(createConfig(off).interaction.gizmo).toBe(false);
+    expect(minimalUserConfig({} as never).theme).toBeUndefined();
+  });
+});
+
+describe('configuration value checks', () => {
+  it('accepts the complete default configuration and every built-in theme without complaint', () => {
+    expect(sanitizeConfig(createConfig()).problems).toEqual([]);
+    for (const name of ['light', 'dark', 'blueprint']) expect(sanitizeConfig(createConfig({ theme: name })).problems).toEqual([]);
+    expect(sanitizeConfig({ rules: [{ target: 'node', match: () => true, style: { color: '#fff' } }] }).problems).toEqual([]);
+  });
+
+  it('flags "_self" with a suggestion and drops it', () => {
+    const r = sanitizeConfig({ links: { target: '_self', allowAbsolute: true }, theme: 'dark' });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0].path).toBe('links.target');
+    expect(r.problems[0].message).toContain('Did you mean "self"?');
+    expect(r.problems[0].message).toContain('self, blank, panel, event');
+    expect(r.config).toEqual({ links: { allowAbsolute: true }, theme: 'dark' });
+  });
+
+  it('flags wrong types, unknown names and bad rules, and keeps everything valid', () => {
+    const r = sanitizeConfig({
+      node: { size: 'big', shape: 'hexagon', borderWidth: 0.3 },
+      layout: { name: 'Tree' },
+      theme: 'drak',
+      label: { show: 'yes' },
+      search: { fields: ['label', 'colour'] },
+      rules: [{ target: 'nodes', match: {}, style: {} }, { target: 'edge', match: {}, style: { colour: 'x', dashed: true } }],
+    });
+    const messages = r.problems.map((p) => p.message).join('\n');
+    expect(messages).toContain('node.size: expected a number');
+    expect(messages).toContain('layout.name: "Tree" is not valid. Did you mean "tree"?');
+    expect(messages).toContain('Did you mean "dark"?');
+    expect(messages).toContain('label.show: expected true or false');
+    expect(messages).toContain('"colour" is not a field');
+    expect(messages).toContain('rules[0]: target "nodes" is not valid');
+    expect(messages).toContain('style key "colour" does not exist for edges');
+    const c = r.config as { node: object; search: { fields: string[] }; rules: unknown[] };
+    expect(c.node).toEqual({ shape: 'hexagon', borderWidth: 0.3 });
+    expect(c.search.fields).toEqual(['label']);
+    expect(c.rules).toHaveLength(1);
+  });
+
+  it('suggests close option names for typos and for unknown keys', () => {
+    expect(suggest('_self', ['self', 'blank'])).toBe('self');
+    expect(suggest('dblClick', ['click', 'dblclick'])).toBe('dblclick');
+    expect(suggest('zzzzzz', ['self', 'blank'])).toBeUndefined();
+    expect(describeUnknownKeys({ node: { sizee: 1 }, foo: 2 })).toEqual([
+      'node.sizee is not an option. Did you mean "node.size"? Ignored.',
+      'foo is not an option. Ignored.',
+    ]);
+  });
+
+  it('accepts the skin from the bug report apart from the invalid link target', () => {
+    const skin = { theme: 'dark', node: { borderWidth: 0.3 }, interaction: { openLinks: 'ctrl-click' }, links: { target: '_self', allowAbsolute: true }, camera: { rotation: 'free' }, dimension: '3d' };
+    const r = sanitizeConfig(skin);
+    expect(r.problems.map((p) => p.path)).toEqual(['links.target']);
+    expect(describeUnknownKeys(skin)).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import './editor.css';
 import {
-  FORMATS, Graph, GraphView, hexToRgb, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
+  FORMATS, Graph, GraphView, mergeConfig, describeUnknownKeys, hexToRgb, minimalUserConfig, sanitizeConfig, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
   generateClustered, parseGraph, parseJsonc, serializeGraph, themes,
   type DeepPartial, type EdgeData, type GraphData, type GraphFormat, type GraphscapeConfig, type LayoutName, type NodeData, type NodeShape,
 } from '../lib/index';
@@ -97,12 +97,13 @@ let currentFile: OpenFile | null = null;
 let savedSnapshot: string | null = null;
 const isDirty = (): boolean => history.current !== savedSnapshot;
 const fileName = (): string => currentFile?.name ?? 'Untitled graph';
-const baseConfig: DeepPartial<GraphscapeConfig> = {
-  theme: savedTheme(),
+/** Settings the editor needs for itself. They are not part of a skin and are neither saved with it nor lost when a skin is loaded. */
+const EDITOR_PRESETS: DeepPartial<GraphscapeConfig> = {
   interaction: { openLinks: 'ctrl-click', gizmo: true },
   links: { target: 'blank', allowAbsolute: true },
   ui: { fullscreen: false }, // full screen would hide the editor toolbar and inspector
 };
+const baseConfig: DeepPartial<GraphscapeConfig> = { ...EDITOR_PRESETS, theme: savedTheme() };
 const view = new GraphView($('stage'), baseConfig, graph);
 let tool: EditorTool = 'select';
 let message = '';
@@ -457,7 +458,7 @@ async function generate(): Promise<void> {
 }
 
 window.addEventListener('beforeunload', (e) => {
-  if (isDirty()) {
+  if (isDirty() || cfgDirty()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -687,7 +688,7 @@ function renderGraphPanel(): void {
     h('p', { class: 'ed-hint', textContent: 'Every option with an explanation, as JSON with comments. Edit and apply it, or save it as the skin file of your website.' }),
     h('div', { class: 'ed-actions' },
       h('button', { textContent: 'Edit configuration\u2026', onclick: openConfigDialog }),
-      h('button', { textContent: 'Load file\u2026', onclick: () => $<HTMLInputElement>('cfgfile').click() }),
+      h('button', { textContent: 'Open\u2026', title: 'Open a configuration file', onclick: () => void openConfigFile() }),
     ),
     h('p', { class: 'ed-hint', textContent: 'Select a node or edge to edit it. The README lists every option as well.' }),
   );
@@ -695,45 +696,222 @@ function renderGraphPanel(): void {
 
 // ------------------------------------------------------------------ configuration dialog (JSON with comments)
 
-const cfgText = h('textarea', { class: 'ed-code ed-code-big', spellcheck: false, wrap: 'off', 'aria-label': 'Configuration' });
-const cfgMsg = h('p', { class: 'ed-hint' });
+interface CfgFile {
+  name: string;
+  format: 'json' | 'jsonc';
+  handle?: FsFileHandle;
+  fromDisk: boolean;
+  confirmed: boolean;
+}
+let cfgFile: CfgFile | null = null;
+let cfgSaved: string | null = null;
+let cfgTextEdited = false;
+
+/** The configuration as a skin file contains it: only what differs from defaults and theme, without editor-only settings. */
+function skinConfig(): Record<string, unknown> {
+  const full = view.getConfig();
+  const base = createConfig(mergeConfig(EDITOR_PRESETS, { theme: full.theme }));
+  const skin = diffConfig(base, full);
+  delete skin.dimension; // belongs to the graph (meta.dimension), not to the skin
+  return full.theme !== 'light' ? { theme: full.theme, ...skin } : skin;
+}
+const skinJson = (): string => JSON.stringify(skinConfig());
+const cfgDirty = (): boolean => cfgFile !== null && (cfgTextEdited || skinJson() !== cfgSaved);
+const serializeSkin = (format: 'json' | 'jsonc'): string => (format === 'jsonc' ? configToJsonc(skinConfig()) : JSON.stringify(skinConfig(), null, 2) + '\n');
+
+const cfgText = h('textarea', { class: 'ed-code ed-code-big', spellcheck: false, wrap: 'off', 'aria-label': 'Configuration', oninput: () => { cfgTextEdited = true; updateCfgLabel(); } });
+const cfgMsg = h('p', { class: 'ed-hint ed-pre-line' });
+const cfgFileLabel = h('span', { class: 'ed-file ed-file-grow' });
+const cfgFormatSel = h('select', { title: 'File format for new files and downloads', 'aria-label': 'Configuration file format' },
+  h('option', { value: 'jsonc', textContent: 'JSON with comments (.jsonc)' }), h('option', { value: 'json', textContent: 'JSON (.json)' }));
 const cfgAll = h('input', { type: 'checkbox', checked: true, onchange: () => { applyConfigText(cfgText.value, true); fillConfig(); } });
 const cfgDialog = h('dialog', { class: 'ed-dialog', 'aria-label': 'Configuration' },
   h('div', { class: 'ed-dialog-body' },
     h('h2', { class: 'ed-title', textContent: 'Configuration' }),
-    h('p', { class: 'ed-muted', textContent: 'JSON with comments: // and /* */ are allowed, so is a trailing comma. Only values that differ from the defaults and the theme are kept when you apply or save.' }),
+    h('p', { class: 'ed-muted', textContent: 'JSON with comments: // and /* */ are allowed, so is a trailing comma. Only values that differ from the defaults and the theme are kept when you apply or save. Settings the editor needs for itself (gizmo, links, no full screen button) are not part of a skin.' }),
+    h('div', { class: 'ed-row' },
+      cfgFileLabel,
+      h('button', { textContent: 'Open\u2026', title: 'Open a configuration file', onclick: () => void openConfigFile() }),
+      h('button', { textContent: 'Save', title: 'Save to the open file (Ctrl+S)', onclick: () => void saveConfig() }),
+      h('button', { textContent: 'Save as\u2026', title: 'Save under a new name (Ctrl+Shift+S)', onclick: () => void saveConfigAs() }),
+      cfgFormatSel,
+    ),
     h('label', { class: 'ed-row' }, cfgAll, 'Show all options with explanations (otherwise only what you changed)'),
     cfgText,
     cfgMsg,
     h('div', { class: 'ed-actions' },
-      h('button', { textContent: 'Apply', onclick: () => { cfgMsg.textContent = applyConfigText(cfgText.value); } }),
-      h('button', { textContent: 'Reset to theme', title: 'Remove all your changes except the theme', onclick: () => { view.setUserConfig({ theme: view.getConfig().theme }); fillConfig(); cfgMsg.textContent = 'Reset.'; refreshChrome(); } }),
-      h('button', { textContent: 'Download .json', onclick: () => download('graphscape.config.json', JSON.stringify(view.getUserConfig(), null, 2) + '\n', 'application/json') }),
-      h('button', { textContent: 'Download .jsonc', title: 'With comments; data-config of the script-tag bundle reads it', onclick: () => download('graphscape.config.jsonc', configToJsonc(view.getUserConfig()), 'application/json') }),
-      h('button', { textContent: 'Load file\u2026', onclick: () => $<HTMLInputElement>('cfgfile').click() }),
-      h('button', { textContent: 'Close', onclick: () => cfgDialog.close() }),
+      h('button', { class: 'primary', textContent: 'Apply', onclick: () => { cfgMsg.textContent = applyConfigText(cfgText.value); cfgTextEdited = false; updateCfgLabel(); } }),
+      h('button', { textContent: 'Reset to theme', title: 'Remove all your changes except the theme', onclick: () => { view.setUserConfig(mergeConfig(EDITOR_PRESETS, { theme: view.getConfig().theme }) as DeepPartial<GraphscapeConfig>); fillConfig(); cfgMsg.textContent = 'Reset.'; refreshChrome(); } }),
+      h('button', { textContent: 'Close', onclick: () => void closeConfigDialog() }),
     ),
   ),
 );
+cfgDialog.addEventListener('cancel', (e) => {
+  if (cfgTextEdited) {
+    e.preventDefault();
+    void closeConfigDialog();
+  }
+});
 document.body.append(cfgDialog);
+
+function updateCfgLabel(): void {
+  cfgFileLabel.textContent = cfgFile ? `${cfgFile.name}${cfgDirty() ? ' \u2022' : ''}` : 'Not saved to a file';
+  cfgFileLabel.title = cfgFile ? (cfgDirty() ? 'Unsaved changes' : 'Saved') : 'Use Save as to keep this configuration in a file';
+}
 
 function fillConfig(): void {
   cfgText.value = configToJsonc(cfgAll.checked ? view.getConfig() : view.getUserConfig());
+  cfgTextEdited = false;
+  updateCfgLabel();
 }
 
 /** Parses JSON with comments and applies it as the complete user configuration. Returns a message for the user. */
 function applyConfigText(source: string, quiet = false): string {
   try {
     const parsed = parseJsonc(source) as DeepPartial<GraphscapeConfig>;
-    const unknown = findUnknownKeys(parsed);
-    const base = createConfig({ theme: parsed.theme });
-    view.setUserConfig(diffConfig(base, parsed) as DeepPartial<GraphscapeConfig>);
+    const { config: clean, problems } = sanitizeConfig(parsed);
+    const notes = [...describeUnknownKeys(parsed), ...problems.map((p) => p.message)];
+    view.setUserConfig(minimalUserConfig(clean, EDITOR_PRESETS));
     themeSel.value = view.getConfig().theme;
     refreshChrome();
-    return unknown.length ? `Applied. Not an option, ignored: ${unknown.join(', ')}` : quiet ? '' : 'Applied.';
+    updateCfgLabel();
+    return notes.length ? `Applied, but:\n${notes.join('\n')}` : quiet ? '' : 'Applied.';
   } catch (err) {
     return `Not applied: ${(err as Error).message}`;
   }
+}
+
+/** Applies what was typed into the text; false (with a message) when it is not valid. */
+function applyPending(): boolean {
+  if (!cfgTextEdited) return true;
+  const msg = applyConfigText(cfgText.value);
+  cfgMsg.textContent = msg;
+  if (msg.startsWith('Not applied')) return false;
+  cfgTextEdited = false;
+  return true;
+}
+
+async function closeConfigDialog(): Promise<void> {
+  if (cfgTextEdited) {
+    const answer = await ask('Apply your changes?', 'The configuration text has changes that were not applied.', [
+      { label: 'Apply', value: 'apply', primary: true },
+      { label: "Don't apply", value: 'discard' },
+      { label: 'Cancel', value: 'cancel' },
+    ]);
+    if (answer === 'cancel') return;
+    if (answer === 'apply' && !applyPending()) return;
+  }
+  cfgTextEdited = false;
+  cfgDialog.close();
+}
+
+const formatOfCfg = (name: string): 'json' | 'jsonc' => (/\.json$/i.test(name) ? 'json' : 'jsonc');
+const cfgPickerTypes = (first: 'json' | 'jsonc'): { description: string; accept: Record<string, string[]> }[] => {
+  const types = [
+    { id: 'jsonc', description: 'Graphscape configuration (JSON with comments)', accept: { 'application/json': ['.jsonc'] } },
+    { id: 'json', description: 'JSON', accept: { 'application/json': ['.json'] } },
+  ];
+  return types.sort((a, b) => (a.id === first ? -1 : b.id === first ? 1 : 0)).map(({ description, accept }) => ({ description, accept }));
+};
+
+async function writeConfig(f: CfgFile): Promise<boolean> {
+  if (!f.handle) return false;
+  try {
+    const w = await f.handle.createWritable();
+    await w.write(serializeSkin(f.format));
+    await w.close();
+    cfgSaved = skinJson();
+    cfgMsg.textContent = `Saved ${f.name}`;
+    updateCfgLabel();
+    return true;
+  } catch (err) {
+    cfgMsg.textContent = `Could not save ${f.name}: ${(err as Error).message}`;
+    return false;
+  }
+}
+
+/** Save: writes to the configuration file opened or saved before; otherwise behaves like Save as. */
+async function saveConfig(): Promise<boolean> {
+  if (!applyPending()) return false;
+  const f = cfgFile;
+  if (!f?.handle) return saveConfigAs();
+  if (skinJson() === cfgSaved) {
+    cfgMsg.textContent = 'No changes to save.';
+    return true;
+  }
+  if (f.fromDisk && !f.confirmed) {
+    const answer = await ask(`Overwrite ${f.name}?`, 'This replaces the file with the current configuration. Comments you wrote yourself are replaced by the standard explanations, and values that equal the defaults are left out. You will not be asked again for this file during this session.', [
+      { label: 'Overwrite', value: 'ok', primary: true },
+      { label: 'Save as\u2026', value: 'as' },
+      { label: 'Cancel', value: 'cancel' },
+    ]);
+    if (answer === 'as') return saveConfigAs();
+    if (answer !== 'ok') return false;
+    f.confirmed = true;
+  }
+  return writeConfig(f);
+}
+
+async function saveConfigAs(): Promise<boolean> {
+  if (!applyPending()) return false;
+  const preferred = cfgFile?.format ?? (cfgFormatSel.value as 'json' | 'jsonc');
+  if (canOverwrite && fsApi.showSaveFilePicker) {
+    try {
+      const handle = await fsApi.showSaveFilePicker({ suggestedName: cfgFile?.name ?? `graphscape.config.${preferred}`, types: cfgPickerTypes(preferred) });
+      const f: CfgFile = { name: handle.name, format: formatOfCfg(handle.name), handle, fromDisk: false, confirmed: true };
+      cfgFile = f;
+      return writeConfig(f);
+    } catch (err) {
+      if (!isAbort(err)) cfgMsg.textContent = `Could not save: ${(err as Error).message}`;
+      return false;
+    }
+  }
+  const name = cfgFile?.name ?? `graphscape.config.${preferred}`;
+  download(name, serializeSkin(preferred), 'application/json');
+  cfgFile = { name, format: preferred, fromDisk: false, confirmed: true };
+  cfgSaved = skinJson();
+  cfgMsg.textContent = `Downloaded ${name}. This browser cannot overwrite files; Chrome and Edge can.`;
+  updateCfgLabel();
+  return true;
+}
+
+async function loadConfigText(text: string, name: string, handle?: FsFileHandle): Promise<void> {
+  const msg = applyConfigText(text);
+  if (msg.startsWith('Not applied')) {
+    cfgMsg.textContent = msg;
+    warning = msg;
+    refreshChrome();
+    return;
+  }
+  cfgFile = { name, format: formatOfCfg(name), handle, fromDisk: true, confirmed: false };
+  cfgSaved = skinJson();
+  fillConfig();
+  cfgMsg.textContent = msg === 'Applied.' ? `Opened ${name}` : `Opened ${name}. ${msg}`;
+  warning = msg.startsWith('Applied, but') ? `${name}: some values were ignored, open Edit configuration to see which` : '';
+  renderInspector();
+}
+
+async function guardConfigDirty(): Promise<boolean> {
+  if (!cfgDirty()) return true;
+  const answer = await ask('Unsaved configuration changes', `Do you want to save the changes to "${cfgFile?.name}" first?`, [
+    { label: 'Save', value: 'save', primary: true },
+    { label: "Don't save", value: 'discard' },
+    { label: 'Cancel', value: 'cancel' },
+  ]);
+  if (answer === 'save') return saveConfig();
+  return answer === 'discard';
+}
+
+async function openConfigFile(): Promise<void> {
+  if (!(await guardConfigDirty())) return;
+  if (canOverwrite && fsApi.showOpenFilePicker) {
+    try {
+      const [handle] = await fsApi.showOpenFilePicker({ multiple: false, mode: 'readwrite', types: cfgPickerTypes('jsonc') });
+      await loadConfigText(await (await handle.getFile()).text(), handle.name, handle);
+    } catch (err) {
+      if (!isAbort(err)) cfgMsg.textContent = `Could not open: ${(err as Error).message}`;
+    }
+  } else $<HTMLInputElement>('cfgfile').click();
 }
 
 function openConfigDialog(): void {
@@ -754,15 +932,7 @@ $<HTMLInputElement>('cfgfile').addEventListener('change', async (e) => {
   const input = e.target as HTMLInputElement;
   const f = input.files?.[0];
   input.value = '';
-  if (!f) return;
-  const msg = applyConfigText(await f.text());
-  if (cfgDialog.open) {
-    fillConfig();
-    cfgMsg.textContent = msg;
-  } else {
-    warning = msg.startsWith('Not applied') ? msg : '';
-    renderInspector();
-  }
+  if (f) await loadConfigText(await f.text(), f.name);
 });
 
 // ------------------------------------------------------------------ wiring
@@ -785,7 +955,12 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
-  if (mod && !e.altKey && key === 's') { e.preventDefault(); void (e.shiftKey ? saveFileAs() : saveFile()); return; }
+  if (mod && !e.altKey && key === 's') {
+    e.preventDefault();
+    if (cfgDialog.open) void (e.shiftKey ? saveConfigAs() : saveConfig());
+    else void (e.shiftKey ? saveFileAs() : saveFile());
+    return;
+  }
   if (mod && !e.altKey && key === 'o') { e.preventDefault(); void openFile(); return; }
   if (mod && !e.altKey && key === 'f') { e.preventDefault(); view.focusSearch(); return; }
   if (t.matches('input, textarea, select')) return;

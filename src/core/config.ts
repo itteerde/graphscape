@@ -9,6 +9,7 @@ export interface NodeStyle {
   shape: NodeShape;
   /** Diameter in world units. */
   size: number;
+  /** CSS color, or "auto" for a darker shade of the node's own color (a lighter one for very dark nodes). */
   borderColor: string;
   borderWidth: number;
   labelColor: string;
@@ -190,7 +191,7 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
   theme: 'light',
   dimension: '2d',
   background: { color: '#f7f8fa', gradientTo: null, transparent: false },
-  node: { color: '#4e79a7', shape: 'circle', size: 14, aspect: 1.6, opacity: 1, borderColor: '#2b3a4a', borderWidth: 1, labelColor: '#1f2933' },
+  node: { color: '#4e79a7', shape: 'circle', size: 14, aspect: 1.6, opacity: 1, borderColor: 'auto', borderWidth: 1, labelColor: '#1f2933' },
   edge: {
     color: '#8b95a1',
     width: 1.5,
@@ -241,7 +242,7 @@ export const themes: Record<string, DeepPartial<GraphscapeConfig>> = {
   light: {},
   dark: {
     background: { color: '#14181d', gradientTo: null },
-    node: { color: '#6aa6d9', borderColor: '#0b0e11', labelColor: '#e6ebf0' },
+    node: { color: '#6aa6d9', labelColor: '#e6ebf0' },
     edge: { color: '#7d8996' },
     label: { color: '#e6ebf0', subColor: '#a9b4bf' },
     weight: { color: '#d3dae1', background: 'rgba(20,24,29,0.85)' },

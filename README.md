@@ -292,7 +292,7 @@ Start it with `npm run dev` or open `dist/editor/index.html` through `npm run se
 | Select tool, clear selection | **V**, **Esc** |
 | Open a linked page | **Ctrl**-click a node or edge with a URL, or the *Open link* button |
 | Open | **Ctrl+O** or *Open...* (also drag and drop a file onto the canvas) |
-| Save | **Ctrl+S**: writes to the file that was opened or saved before (Chrome, Edge, Opera); a new graph asks for a name first |
+| Save | **Ctrl+S** (inside the configuration dialog it saves the configuration): writes to the file that was opened or saved before (Chrome, Edge, Opera); a new graph asks for a name first |
 | Save as | **Ctrl+Shift+S**: system dialog for folder, name and format; the system asks before replacing an existing file |
 | Search | **Ctrl+F** jumps into the search box; type to select matches (`group:Sales` selects a whole group) |
 
@@ -329,7 +329,11 @@ The values are the color stored for the node (or the color it inherits from its 
 
 ### Configuration dialog
 
-*Edit configuration...* shows the configuration as **JSON with comments**: every option has an explanation above it, so the file documents itself. `//` and `/* */` comments and trailing commas are allowed. Choose *Show all options with explanations* (default) or only what you changed. *Apply* takes the text as the complete configuration and keeps only the values that differ from the defaults and the theme, and it names keys that are not options (typos) instead of silently ignoring them. *Reset to theme* drops all your changes, *Download .json* saves the minimal configuration as plain JSON, *Download .jsonc* saves it with comments, *Load file...* reads either. Use the downloaded file as `data-config` of the script-tag bundle (comments are fine there too) or pass it to `new GraphView(el, config)` after `parseJsonc`.
+*Edit configuration...* shows the configuration as **JSON with comments**: every option has an explanation above it, so the file documents itself. `//` and `/* */` comments and trailing commas are allowed. Choose *Show all options with explanations* (default) or only what you changed. *Apply* takes the text as the complete configuration and keeps only the values that differ from the defaults and the theme, and it **checks the text**: keys that are not options (`node.sizee`) and values that cannot work (`"_self"` for `links.target`, text where a number is expected, a layout or theme name that does not exist, a rule without a valid `target`) are listed with a suggestion (*Did you mean "self"?*) and the valid options. The invalid values are ignored, so the default applies, and everything else is applied. *Reset to theme* drops all your changes.
+
+**Configuration files work like graph files.** *Open...* loads a `.jsonc` or `.json` file, *Save* (Ctrl+S inside the dialog) writes to the file that was opened or saved before, *Save as...* (Ctrl+Shift+S) asks for a new name. The file name in the dialog shows a dot while there are unsaved changes. The first *Save* over a file you *opened* asks once before overwriting, because the file is rewritten: comments you wrote yourself are replaced by the standard explanations and values equal to the defaults are left out. Typed text that was not applied yet is applied on *Save*, and you are asked before it is discarded by *Close*. If the configuration of an open file has unsaved changes, opening another file and leaving the page ask first. As with graph files, overwriting needs Chrome, Edge or Opera; other browsers download a copy (the format selector chooses `.jsonc` with comments or plain `.json`).
+
+A saved skin contains only your own choices. Settings the editor needs for itself (the transform gizmo, links opening in a new tab, no full screen button) are not saved with it and are not lost when you open a skin. In your own pages the same checks run when a view is created or reconfigured and report typos and impossible values once each in the browser console (`Graphscape configuration: ...`); the view keeps working as before. Use the file as `data-config` of the script-tag bundle (comments are fine there too) or pass it to `new GraphView(el, config)` after `parseJsonc`.
 
 ### Files, export, themes
 
@@ -440,7 +444,7 @@ The same object can be a JSON file (`data-config="skin.json"`, or load and pass 
 | `node.shape` | `circle` | `circle square rectangle diamond hexagon triangle card` |
 | `node.size` | `14` | diameter in world units |
 | `node.aspect` | `1.6` | width / height of `rectangle` |
-| `node.borderColor` / `borderWidth` | `#2b3a4a` / `1` | outline |
+| `node.borderColor` / `borderWidth` | `auto` / `1` | outline: a CSS color, or `auto` for a darker shade of each node's own color (a lighter one for very dark nodes). `borderWidth: 0` removes the outline |
 | `node.opacity` | `1` | global node opacity |
 | `node.labelColor` | `#1f2933` | label text color |
 
@@ -643,7 +647,7 @@ const off = view.on(name, handler);               // returns an unsubscribe func
 
 ### Pure functions (also in Node)
 
-`parseGraph`, `serializeGraph`, `detectFormat`, `NodeSearchIndex`, `searchNodes`, `parseQuery`, `helpLines`, `configToJsonc`, `parseJsonc`, `diffConfig`, `findUnknownKeys`, `CONFIG_DOCS` (one line of documentation per option), `FORMATS`, `computeLayout`, `LAYOUT_NAMES`, `nodeBoxes`, `placeNewNodes`, `generateClustered`, `generateMixedNetwork`, `resolveUrl`, `createConfig`, `mergeConfig`, `defineConfig`, `registerTheme`, `themes`, `resolveNodeStyle`, `resolveEdgeStyle`, and the `geometry` namespace.
+`parseGraph`, `serializeGraph`, `detectFormat`, `sanitizeConfig`, `findInvalidValues`, `describeUnknownKeys`, `NodeSearchIndex`, `searchNodes`, `parseQuery`, `helpLines`, `configToJsonc`, `parseJsonc`, `diffConfig`, `findUnknownKeys`, `CONFIG_DOCS` (one line of documentation per option), `FORMATS`, `computeLayout`, `LAYOUT_NAMES`, `nodeBoxes`, `placeNewNodes`, `generateClustered`, `generateMixedNetwork`, `resolveUrl`, `createConfig`, `mergeConfig`, `defineConfig`, `registerTheme`, `themes`, `resolveNodeStyle`, `resolveEdgeStyle`, and the `geometry` namespace.
 
 ```ts
 import { Graph, parseGraph, computeLayout } from 'graphscape';
@@ -682,7 +686,7 @@ g.setPositions(computeLayout(g, 'tree', { direction: 'LR' }));   // headless lay
 
 ## Testing and development
 
-* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
+* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the configuration checks (invalid values with suggestions, typos, no false alarms for the defaults and the built-in themes), the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
 * The three.js view and the editor have **no automated tests**; they are covered by type checking and manual use. A short manual check after changes: load the samples, drag a node, box select, add and connect nodes, undo/redo, switch 2D/3D and both rotation schemes, use the gizmo in all three modes, run each layout, toggle full screen, open a link in each `links.target`.
 * Types: `npm run typecheck`. Keep `src/core` free of DOM and three.js imports so it stays testable in Node.
 * The editor only uses the public library API, so anything it does can be done from your own page.

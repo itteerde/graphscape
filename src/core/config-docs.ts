@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from './config';
+import { DEFAULT_CONFIG, createConfig, mergeConfig, type DeepPartial, type GraphscapeConfig } from './config';
 
 /**
  * One line of documentation per configuration key (dotted path). Used to write the commented configuration
@@ -19,7 +19,7 @@ export const CONFIG_DOCS: Record<string, string> = {
   'node.size': 'Diameter in world units.',
   'node.aspect': 'Width / height of the "rectangle" shape.',
   'node.opacity': 'Opacity of all nodes, 0 to 1.',
-  'node.borderColor': 'Outline color.',
+  'node.borderColor': 'Outline color: a CSS color, or "auto" for a darker shade of each node\'s own color (lighter for very dark nodes). Set node.borderWidth to 0 for no outline.',
   'node.borderWidth': 'Outline width in world units.',
   'node.labelColor': 'Text color of the node label.',
 
@@ -266,6 +266,21 @@ export function diffConfig(base: unknown, value: unknown): Record<string, unknow
     } else if (JSON.stringify(v) !== JSON.stringify(b)) out[k] = v;
   }
   return out;
+}
+
+/**
+ * The user configuration to apply for a parsed skin (or for the full text of the configuration dialog):
+ * only what differs from the defaults and the theme, with the theme itself kept. The theme has to be added by hand:
+ * it is the baseline of the comparison, so it never shows up as a difference and would otherwise fall back to "light".
+ * `presets` (settings a host application needs, such as the editor) are merged underneath and win only where the
+ * file does not say otherwise.
+ */
+export function minimalUserConfig(parsed: DeepPartial<GraphscapeConfig>, presets: DeepPartial<GraphscapeConfig> = {}): DeepPartial<GraphscapeConfig> {
+  const theme = typeof parsed.theme === 'string' ? parsed.theme : undefined;
+  const base = createConfig(mergeConfig(presets, { theme }));
+  const diff = diffConfig(base, parsed);
+  if (theme !== undefined) diff.theme = theme;
+  return mergeConfig(presets, diff as DeepPartial<GraphscapeConfig>);
 }
 
 /** Paths in `value` that are not configuration options (typos), for example "node.sizee". */

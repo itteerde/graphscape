@@ -6,7 +6,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
-  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
+  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
   placeNewNodes, resolveEdgeStyle, resolveNodeStyle, resolveUrl,
 } from '../core/index';
 import type {
@@ -178,6 +178,7 @@ export class GraphView {
   private arrowMesh: THREE.InstancedMesh | null = null;
   private geoms = new Map<string, THREE.BufferGeometry>();
   private colors = new Map<string, THREE.Color>();
+  private autoBorders = new Map<string, THREE.Color>();
 
   private selNodes = new Set<string>();
   private selEdges = new Set<string>();
@@ -211,6 +212,7 @@ export class GraphView {
   private controlsEl: HTMLDivElement | null = null;
   private dimButton: HTMLButtonElement | null = null;
   private fsButton: HTMLButtonElement | null = null;
+  private warnedConfig = new Set<string>();
   private hiddenGroups = new Set<string>();
   private legendEl: HTMLDivElement | null = null;
   private legendRows: { key: string; ids: string[]; row: HTMLElement }[] = [];
@@ -256,6 +258,7 @@ export class GraphView {
     this.container = container;
     this.userConfig = config;
     this.config = createConfig(config);
+    this.checkConfig();
     this._graph = graph instanceof Graph ? graph : new Graph(graph);
     if (this.config.ui.injectStyles) injectStyles();
     container.classList.add('gs-container');
@@ -364,6 +367,16 @@ export class GraphView {
     if (dimension !== undefined) this.setDimension(dimension);
   }
 
+  /** Tells the page owner about typos and impossible values in the configuration (once each, in the browser console). */
+  private checkConfig(): void {
+    const messages = [...describeUnknownKeys(this.userConfig), ...findInvalidValues(this.userConfig).map((p) => p.message)];
+    for (const m of messages) {
+      if (this.warnedConfig.has(m)) continue;
+      this.warnedConfig.add(m);
+      console.warn(`Graphscape configuration: ${m}`);
+    }
+  }
+
   /**
    * Replaces the whole user config (instead of merging into it): keys that are missing fall back to the
    * theme and the defaults again. The current dimension is kept unless the new config names one.
@@ -377,6 +390,7 @@ export class GraphView {
   private applyUserConfig(next: DeepPartial<GraphscapeConfig>): void {
     const prevRotation = this.config.camera.rotation;
     this.userConfig = next;
+    this.checkConfig();
     this.config = createConfig(this.userConfig);
     this.tex.resolution = this.config.label.resolution;
     this.tex.clear();
@@ -966,6 +980,20 @@ export class GraphView {
     return col;
   }
 
+  /** Outline color of a node: the configured color, or for "auto" a darker (very dark nodes: lighter) shade of its own color. */
+  private borderColorOf(style: NodeStyle): THREE.Color {
+    if (style.borderColor !== 'auto') return this.color(style.borderColor);
+    let c = this.autoBorders.get(style.color);
+    if (!c) {
+      const hsl = { h: 0, s: 0, l: 0 };
+      this.color(style.color).getHSL(hsl, THREE.SRGBColorSpace);
+      const l = hsl.l > 0.2 ? hsl.l * 0.55 : Math.min(1, hsl.l + 0.3);
+      c = new THREE.Color().setHSL(hsl.h, hsl.s, l, THREE.SRGBColorSpace);
+      this.autoBorders.set(style.color, c);
+    }
+    return c;
+  }
+
   private geometryFor(key: string): THREE.BufferGeometry {
     let g = this.geoms.get(key);
     if (g) return g;
@@ -1106,7 +1134,7 @@ export class GraphView {
         info.layer = layer;
         info.slot = i;
         body.setColorAt(i, this.color(info.style.color));
-        outline.setColorAt(i, this.color(info.style.borderColor));
+        outline.setColorAt(i, this.borderColorOf(info.style));
       });
       this.layers.set(key, layer);
       this.scene.add(outline, body);
@@ -1242,7 +1270,7 @@ export class GraphView {
       layer.body.setMatrixAt(info.slot, m);
       m.compose(this.tmpV.set(x, y, z), IDENTITY_Q, this.tmpS.set(sx + 2 * bw, sy + 2 * bw, dim3 ? sy + 2 * bw : 1));
       layer.outline.setMatrixAt(info.slot, m);
-      layer.outline.setColorAt(info.slot, this.color(sel ? cfg.selection.color : hov ? cfg.selection.hoverColor : info.style.borderColor));
+      layer.outline.setColorAt(info.slot, sel ? this.color(cfg.selection.color) : hov ? this.color(cfg.selection.hoverColor) : this.borderColorOf(info.style));
     }
     for (const l of this.layers.values()) {
       l.body.instanceMatrix.needsUpdate = true;
