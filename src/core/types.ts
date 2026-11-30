@@ -52,10 +52,30 @@ export interface EdgeData {
   props?: Record<string, PropValue>;
 }
 
+/**
+ * A camera position stored with the graph (`meta.view`), used as the starting view of viewers and of the editor.
+ * It stores what should be visible rather than raw camera numbers, so it can be fitted to any window shape.
+ */
+export interface SavedView {
+  dimension: Dimension;
+  /** The point the camera looks at. */
+  target: Vec3;
+  /** Half of the visible height at the target, in world units (at the aspect ratio below). */
+  halfHeight: number;
+  /** Width / height of the window when the view was saved. */
+  aspect: number;
+  /** 3D: unit vector from the target to the camera, i.e. the viewing direction and rotation relative to the graph. */
+  direction?: Vec3;
+  /** 3D: the camera's up vector, only needed for the free (trackball) rotation. */
+  up?: Vec3;
+}
+
 export interface GraphMeta {
   title?: string;
   description?: string;
   dimension?: Dimension;
+  /** Starting camera of the graph. Kept by the JSON format only. */
+  view?: SavedView;
 }
 
 export interface GraphData {

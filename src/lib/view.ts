@@ -6,11 +6,11 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
-  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
+  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
   placeNewNodes, resolveEdgeStyle, resolveNodeStyle, resolveUrl,
 } from '../core/index';
 import type {
-  SearchResult, ChangeKind, DeepPartial, Dimension, EdgeData, EdgeStyle, GraphData, GraphscapeConfig, LayoutName, LayoutOptions, NodeData, NodeStyle, Vec3,
+  SavedView, SearchResult, ChangeKind, DeepPartial, Dimension, EdgeData, EdgeStyle, GraphData, GraphscapeConfig, LayoutName, LayoutOptions, NodeData, NodeStyle, Vec3,
 } from '../core/index';
 import { TextureCache, type TextImage } from './labels';
 import { injectStyles } from './styles';
@@ -27,6 +27,9 @@ interface CamControls {
 }
 
 export type Tool = 'select' | 'connect';
+/** Fixed viewing directions of the 3D view, named like in most 3D editors (looking along -Z, -X, -Y, ...). */
+export type ViewName = 'front' | 'back' | 'right' | 'left' | 'top' | 'bottom';
+const VIEW_NAMES: ViewName[] = ['front', 'back', 'right', 'left', 'top', 'bottom'];
 
 /** Result of one benchmark phase (see `view.runBenchmark`). */
 export interface BenchPhase {
@@ -73,6 +76,8 @@ export interface ViewEvents {
   dimensionchange: { dimension: Dimension };
   fullscreenchange: { fullscreen: boolean };
   gizmomode: { mode: GizmoMode };
+  /** The camera moved (also while animating). Cheap to handle; use it to keep a view panel up to date. */
+  camerachange: Record<string, never>;
   /** Groups hidden through the legend or `setGroupVisible` (null stands for nodes without a group). */
   groupvisibility: { hidden: (string | null)[] };
   /** Fired by the search box and by `view.search()`. */
@@ -132,6 +137,14 @@ type Drag =
 const ORTHO_HEIGHT = 400;
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const VIEW_DIRECTIONS: Record<ViewName, THREE.Vector3> = {
+  front: new THREE.Vector3(0, 0, 1),
+  back: new THREE.Vector3(0, 0, -1),
+  right: new THREE.Vector3(1, 0, 0),
+  left: new THREE.Vector3(-1, 0, 0),
+  top: new THREE.Vector3(0, 1, 0),
+  bottom: new THREE.Vector3(0, -1, 0),
+};
 type Axis = 'x' | 'y' | 'z';
 const AXIS_INDEX: Record<Axis, number> = { x: 0, y: 1, z: 2 };
 const AXIS_COLOR: Record<Axis, string> = { x: '#e03131', y: '#2f9e44', z: '#1c7ed6' };
@@ -191,6 +204,12 @@ export class GraphView {
   private dirtyNodes = false;
   private dirtyEdges = false;
   private dirtyLabels = false;
+  private pendingView: SavedView | null = null;
+  private holdSavedView = false;
+  private suppressFitOnce = false;
+  private keepView = false;
+  private freePose: { pos: THREE.Vector3; target: THREE.Vector3; up: THREE.Vector3 } | null = null;
+  private camAnimRaf = 0;
   private pendingFit = true;
   private pendingLayout = false;
 
@@ -456,6 +475,8 @@ export class GraphView {
       boxes: nodeBoxes(g, cfg, cfg.dimension === '3d'),
       ...options,
     };
+    this.keepView = this.suppressFitOnce;
+    this.suppressFitOnce = false;
     this.events.emit('layoutstart', { name });
     if (name === 'force') {
       this.sim = new ForceSimulation(g, lo);
@@ -467,7 +488,7 @@ export class GraphView {
     }
     const pos = computeLayout(g, name, lo);
     g.setPositions([...pos].filter(([id]) => !g.getNode(id)?.pinned));
-    if (cfg.camera.autoFit) this.pendingFit = true;
+    if (cfg.camera.autoFit && !this.keepView) this.pendingFit = true;
     this.events.emit('layoutend', { name, completed: true });
     this.requestRender();
     return Promise.resolve();
@@ -480,7 +501,7 @@ export class GraphView {
     this.sim = null;
     const resolve = this.simResolve;
     this.simResolve = null;
-    if (completed && this.config.camera.autoFit) this.pendingFit = true;
+    if (completed && this.config.camera.autoFit && !this.keepView) this.pendingFit = true;
     this.events.emit('layoutend', { name: this.simName, completed });
     resolve?.();
     this.requestRender();
@@ -752,7 +773,11 @@ export class GraphView {
 
   private afterLoad(): void {
     const missing = this._graph.nodes.some((n) => n.x === undefined || n.y === undefined);
-    this.pendingFit = this.config.camera.autoFit;
+    const saved = this.config.camera.useSavedView ? this._graph.meta.view : undefined;
+    if (saved && saved.dimension !== this.config.dimension) this.setDimension(saved.dimension);
+    this.pendingView = saved ?? null;
+    this.holdSavedView = !!saved;
+    this.pendingFit = this.config.camera.autoFit && !saved;
     this.pendingLayout = missing && this.config.layout.autoRun;
     this.dirtyStructure = true;
     this.requestRender();
@@ -833,6 +858,7 @@ export class GraphView {
   private onCameraChange = (): void => {
     if (this.config.label.mode === 'screen' || this.config.dimension === '3d') this.dirtyLabels = true;
     this.requestRender();
+    this.events.emit('camerachange', {});
   };
 
   private applyAppearance(): void {
@@ -906,12 +932,18 @@ export class GraphView {
       this.rebuildStructure();
       this.perf.rebuildMs = performance.now() - r0;
     }
-    if (this.pendingFit) {
+    if (this.pendingView) {
+      const saved = this.pendingView;
+      this.pendingView = null;
+      this.pendingFit = false;
+      this.applySavedView(saved);
+    } else if (this.pendingFit) {
       this.pendingFit = false;
       this.fit();
     }
     if (this.pendingLayout) {
       this.pendingLayout = false;
+      this.suppressFitOnce = this.holdSavedView; // the saved view stays when the start layout finishes
       void this.runLayout();
     }
     if (this.dirtyPositions) {
@@ -1670,6 +1702,139 @@ export class GraphView {
     this.requestRender();
   }
 
+  // ------------------------------------------------------------------ fixed views and the saved start view
+
+  /** The fixed viewing direction the 3D camera is in right now, or null for any other (free) position. */
+  getViewDirection(): ViewName | null {
+    if (this.config.dimension !== '3d') return null;
+    const d = this.persp.position.clone().sub(this.controls.target);
+    if (d.lengthSq() < 1e-12) return null;
+    d.normalize();
+    for (const name of VIEW_NAMES) if (d.dot(VIEW_DIRECTIONS[name]) > 0.9998) return name;
+    return null;
+  }
+
+  /**
+   * Looks at the graph along one axis, like the numpad views of 3D editors (front: along -Z, right: along -X,
+   * top: along -Y; back, left and bottom are the opposite sides). The distance and the point looked at are kept.
+   * The previous free camera is remembered for `restoreFreeView`. 3D only.
+   */
+  setViewDirection(name: ViewName, animate = true): void {
+    if (this.config.dimension !== '3d') return;
+    const cam = this.persp;
+    const target = this.controls.target.clone();
+    if (this.getViewDirection() === null) this.freePose = { pos: cam.position.clone(), target: target.clone(), up: cam.up.clone() };
+    const dist = Math.max(cam.position.distanceTo(target), 1);
+    const dir = VIEW_DIRECTIONS[name].clone();
+    if (this.orbit && (name === 'top' || name === 'bottom')) dir.z = 0.001; // OrbitControls cannot sit exactly on the pole
+    dir.normalize();
+    const up = this.orbit || (name !== 'top' && name !== 'bottom') ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, name === 'top' ? -1 : 1);
+    this.animatePose(target.clone().addScaledVector(dir, dist), target, up, animate ? 240 : 0);
+  }
+
+  /** Back to the free camera that was active before a fixed view was chosen (or a slanted default view). */
+  restoreFreeView(): void {
+    if (this.config.dimension !== '3d') return;
+    const p = this.freePose;
+    this.freePose = null;
+    if (p) {
+      this.animatePose(p.pos, p.target, p.up, 240);
+      return;
+    }
+    const target = this.controls.target.clone();
+    const dist = Math.max(this.persp.position.distanceTo(target), 1);
+    this.animatePose(target.clone().addScaledVector(new THREE.Vector3(0.55, 0.45, 0.7).normalize(), dist), target, new THREE.Vector3(0, 1, 0), 240);
+  }
+
+  private animatePose(toPos: THREE.Vector3, toTarget: THREE.Vector3, toUp: THREE.Vector3, ms: number): void {
+    cancelAnimationFrame(this.camAnimRaf);
+    const cam = this.persp;
+    const fromTarget = this.controls.target.clone();
+    const fromDir = cam.position.clone().sub(fromTarget);
+    const toDir = toPos.clone().sub(toTarget);
+    const fromUp = cam.up.clone();
+    const fromSph = new THREE.Spherical().setFromVector3(fromDir);
+    const toSph = new THREE.Spherical().setFromVector3(toDir);
+    const twoPi = Math.PI * 2;
+    const dTheta = ((((toSph.theta - fromSph.theta + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI; // shortest way around
+    const q = new THREE.Quaternion().setFromUnitVectors(fromDir.clone().normalize(), toDir.clone().normalize());
+    const apply = (t: number): void => {
+      const target = fromTarget.clone().lerp(toTarget, t);
+      const dir = new THREE.Vector3();
+      if (this.orbit) {
+        dir.setFromSpherical(new THREE.Spherical(THREE.MathUtils.lerp(fromSph.radius, toSph.radius, t), THREE.MathUtils.lerp(fromSph.phi, toSph.phi, t), fromSph.theta + dTheta * t));
+      } else {
+        dir.copy(fromDir).applyQuaternion(new THREE.Quaternion().slerp(q, t)).setLength(THREE.MathUtils.lerp(fromDir.length(), toDir.length(), t));
+        cam.up.copy(fromUp).lerp(toUp, t).normalize();
+      }
+      this.controls.target.copy(target);
+      cam.position.copy(target).add(dir);
+      this.controls.update();
+      this.requestRender();
+    };
+    if (ms <= 0) {
+      apply(1);
+      return;
+    }
+    const start = performance.now();
+    const step = (): void => {
+      const t = Math.min(1, (performance.now() - start) / ms);
+      apply(t * t * (3 - 2 * t));
+      if (t < 1) this.camAnimRaf = requestAnimationFrame(step);
+    };
+    this.camAnimRaf = requestAnimationFrame(step);
+  }
+
+  /**
+   * The current camera as a view to store with the graph (`graph.meta.view`). It records what is visible (the point
+   * looked at, the visible height, the viewing direction) and the window shape, not raw camera numbers.
+   */
+  getSavedView(): SavedView {
+    const aspect = this.width / this.height;
+    if (this.config.dimension === '2d') {
+      return roundSavedView({ dimension: '2d', target: [this.ortho.position.x, this.ortho.position.y, 0], halfHeight: (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / 2, aspect });
+    }
+    const t = this.controls.target;
+    const off = this.persp.position.clone().sub(t);
+    const dist = Math.max(off.length(), 1e-6);
+    const up = this.persp.up;
+    return roundSavedView({
+      dimension: '3d',
+      target: [t.x, t.y, t.z],
+      halfHeight: dist * Math.tan(THREE.MathUtils.degToRad(this.persp.fov) / 2),
+      aspect,
+      direction: [off.x / dist, off.y / dist, off.z / dist],
+      up: this.orbit ? undefined : [up.x, up.y, up.z],
+    });
+  }
+
+  /**
+   * Moves the camera to a saved view. Whatever was visible when it was saved stays visible in this window, however
+   * its shape differs: a narrower window shows more height, a wider one shows the saved height.
+   */
+  applySavedView(v: SavedView, animate = false): void {
+    if (v.dimension !== this.config.dimension) {
+      this.setDimension(v.dimension);
+      this.pendingFit = false;
+    }
+    const halfH = framedHalfHeight(v, this.width / this.height);
+    const t = new THREE.Vector3(v.target[0], v.target[1], v.target[2]);
+    if (v.dimension === '2d') {
+      const c = this.config.camera;
+      this.ortho.zoom = Math.min(c.zoomMax, Math.max(c.zoomMin, ORTHO_HEIGHT / 2 / halfH));
+      this.ortho.position.set(t.x, t.y, 1000);
+      this.controls.target.set(t.x, t.y, 0);
+      this.ortho.updateProjectionMatrix();
+      this.controls.update();
+      this.requestRender();
+      return;
+    }
+    const dist = halfH / Math.tan(THREE.MathUtils.degToRad(this.persp.fov) / 2);
+    const dir = new THREE.Vector3(...(v.direction ?? [0, 0, 1])).normalize();
+    const up = !this.orbit && v.up ? new THREE.Vector3(...v.up).normalize() : new THREE.Vector3(0, 1, 0);
+    this.animatePose(t.clone().addScaledVector(dir, dist), t, up, animate ? 300 : 0);
+  }
+
   // ------------------------------------------------------------------ groups: legend, selection, visibility
 
   /** The node groups in order of first appearance; `name` is null for nodes without a group. */
@@ -2149,6 +2314,7 @@ export class GraphView {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    cancelAnimationFrame(this.camAnimRaf);
     if (this.helpEl && !(e.target as Element).closest?.('.gs-help, .gs-help-btn')) this.closeHelp();
     if ((e.target as Element).closest?.('.gs-ui')) return;
     this.pointerIsDown = true;

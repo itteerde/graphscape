@@ -10,6 +10,7 @@ export { helpLines } from './help';
 export type { HelpLine } from './help';
 export { rgbToHex, hexToRgb, normalizeColor } from './color';
 export type { Rgb } from './color';
+export { parseSavedView, roundSavedView, framedHalfHeight } from './saved-view';
 export { resolveUrl, describeLinkGesture } from './url';
 export type { LinkPolicy, OpenLinksMode } from './url';
 export { generateClustered, generateMixedNetwork } from './generate';

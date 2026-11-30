@@ -102,6 +102,8 @@ export interface GraphscapeConfig {
     fitPadding: number;
     autoFit: boolean;
     damping: boolean;
+    /** Start with the view saved in the graph (`meta.view`), if it has one, instead of fitting the whole graph. */
+    useSavedView: boolean;
     /** 3D only. `orbit`: keeps the horizon level, tilt stops at the poles. `free`: trackball, unlimited rotation around every axis. */
     rotation: 'orbit' | 'free';
   };
@@ -212,7 +214,7 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
   gizmo: { size: 0.9, space: 'world', snapTranslate: 10, snapRotate: 15, snapScale: 0.1 },
   groups: { palette: ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'], colors: {} },
   rules: [],
-  camera: { fov: 50, zoomMin: 0.02, zoomMax: 60, fitPadding: 1.25, autoFit: true, damping: false, rotation: 'orbit' },
+  camera: { fov: 50, zoomMin: 0.02, zoomMax: 60, fitPadding: 1.25, autoFit: true, damping: false, useSavedView: true, rotation: 'orbit' },
   layout: { name: 'force', idealLength: 60, spacing: 40, gap: 14, weightMode: 'ignore', gravity: 0.05, direction: 'TB', seed: 1, autoRun: true },
   search: { minChars: 2, fields: ['label', 'sublabel', 'id', 'group', 'tags', 'props'], fitOnEnter: true },
   interaction: { dragNodes: true, select: true, multiSelect: true, hover: true, tooltip: true, gizmo: false, axisLock: true, openLinks: 'ctrl-click', pickLimit: 20000 },

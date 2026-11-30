@@ -99,6 +99,7 @@ export const CONFIG_DOCS: Record<string, string> = {
   'camera.fitPadding': 'Margin factor when the graph is fitted into the view (1 = tight).',
   'camera.autoFit': 'Fit the graph into the view after loading and after a layout.',
   'camera.damping': 'Smooth camera motion (orbit mode).',
+  'camera.useSavedView': 'Start with the camera position saved in the graph file (meta.view, set in the editor), if there is one. The saved area is kept visible in any window shape. false: always fit the whole graph.',
   'camera.rotation': '3D only. "orbit": horizon stays level, tilt stops at the poles. "free": trackball, unlimited rotation around every axis.',
 
   layout: 'Automatic placement of nodes.',

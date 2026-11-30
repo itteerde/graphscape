@@ -1,7 +1,7 @@
 import './editor.css';
 import {
   FORMATS, Graph, GraphView, mergeConfig, describeUnknownKeys, hexToRgb, minimalUserConfig, sanitizeConfig, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
-  generateClustered, parseGraph, parseJsonc, serializeGraph, themes,
+  generateClustered, parseGraph, parseJsonc, serializeGraph, themes, type ViewName,
   type DeepPartial, type EdgeData, type GraphData, type GraphFormat, type GraphscapeConfig, type LayoutName, type NodeData, type NodeShape,
 } from '../lib/index';
 
@@ -258,6 +258,7 @@ function refreshChrome(): void {
   undoBtn.disabled = !history.canUndo;
   redoBtn.disabled = !history.canRedo;
   stopBtn.disabled = !view.isLayoutRunning;
+  syncViewsPanel();
   const dirty = isDirty();
   fileLabel.textContent = `${fileName()}${dirty ? ' \u2022' : ''}`;
   fileLabel.title = dirty ? 'Unsaved changes' : currentFile?.handle ? 'Saved; Save overwrites this file' : 'No unsaved changes';
@@ -968,6 +969,9 @@ window.addEventListener('keydown', (e) => {
   else if (mod && key === 'y') { e.preventDefault(); restore(history.redo()); }
   else if (mod && key === 'a') { e.preventDefault(); view.selectAll(); }
   else if (!mod && (key === 'delete' || key === 'backspace')) { e.preventDefault(); deleteSelection(); }
+  else if (e.code === 'Numpad1') view.setViewDirection(mod ? 'back' : 'front');
+  else if (e.code === 'Numpad3') view.setViewDirection(mod ? 'left' : 'right');
+  else if (e.code === 'Numpad7') view.setViewDirection(mod ? 'bottom' : 'top');
   else if (!mod && key === 'v') setTool('select');
   else if (!mod && key === 'm') view.setGizmoMode('translate');
   else if (!mod && key === 'r') view.setGizmoMode('rotate');
@@ -977,6 +981,57 @@ window.addEventListener('keydown', (e) => {
   else if (!mod && key === 'f') view.fit();
   else if (key === 'escape') { setTool('select'); view.clearSelection(); }
 });
+
+// ------------------------------------------------------------------ views panel and start view
+
+const AXIS_VIEWS: { name: ViewName; opposite: ViewName; label: string; key: string }[] = [
+  { name: 'front', opposite: 'back', label: 'Front', key: 'Numpad 1' },
+  { name: 'right', opposite: 'left', label: 'Right', key: 'Numpad 3' },
+  { name: 'top', opposite: 'bottom', label: 'Top', key: 'Numpad 7' },
+];
+const cap = (s: string): string => s[0].toUpperCase() + s.slice(1);
+const axisButtons = AXIS_VIEWS.map((v) =>
+  h('button', {
+    class: 'ed-view-btn',
+    textContent: v.label,
+    title: `${v.label} view, looking straight along an axis (${v.key}). Ctrl+click or Ctrl+${v.key}: ${cap(v.opposite)} view.`,
+    onclick: (e: MouseEvent) => view.setViewDirection(e.ctrlKey || e.metaKey ? v.opposite : v.name),
+  }),
+);
+const freeButton = h('button', { class: 'ed-view-btn', textContent: 'Free', title: 'Free view: back to the camera you had before choosing a fixed view. Drag the background to turn the view freely.', onclick: () => view.restoreFreeView() });
+const axisGroup = h('div', { class: 'ed-views-group' }, ...axisButtons, freeButton);
+const setStartButton = h('button', { class: 'ed-view-btn', textContent: 'Set start view', title: 'Store the current camera position with the graph. Viewers and the editor start with it when this graph is opened (JSON files only).', onclick: () => {
+  graph.meta.view = view.getSavedView();
+  commit();
+  message = 'Start view saved with the graph. Only the JSON format keeps it.';
+  refreshChrome();
+} });
+const goStartButton = h('button', { class: 'ed-view-btn', textContent: 'Go to start', title: 'Move the camera back to the stored start view', onclick: () => { if (graph.meta.view) view.applySavedView(graph.meta.view, true); } });
+const clearStartButton = h('button', { class: 'ed-view-btn', textContent: 'Remove', title: 'Remove the stored start view; the whole graph is fitted on opening again', onclick: () => {
+  delete graph.meta.view;
+  commit();
+} });
+const viewsPanel = h('div', { class: 'ed-views', role: 'group', 'aria-label': 'Views' },
+  axisGroup,
+  h('div', { class: 'ed-views-group' }, setStartButton, goStartButton, clearStartButton),
+);
+$('stage').append(viewsPanel);
+
+function syncViewsPanel(): void {
+  axisGroup.hidden = view.getDimension() !== '3d';
+  const current = view.getViewDirection();
+  AXIS_VIEWS.forEach((v, i) => {
+    const b = axisButtons[i];
+    b.textContent = current === v.opposite ? cap(v.opposite) : v.label;
+    b.setAttribute('aria-pressed', String(current === v.name || current === v.opposite));
+  });
+  freeButton.setAttribute('aria-pressed', String(current === null));
+  const has = !!graph.meta.view;
+  goStartButton.disabled = !has;
+  clearStartButton.disabled = !has;
+}
+view.on('camerachange', syncViewsPanel);
+view.on('dimensionchange', syncViewsPanel);
 
 void loadSample('social.json');
 setTool('select');

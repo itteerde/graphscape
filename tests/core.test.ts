@@ -1,7 +1,7 @@
 import classesGraphml from '../public/samples/classes.graphml?raw';
 import { describe, expect, it } from 'vitest';
 import {
-  Graph, computeLayout, generateMixedNetwork, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
+  Graph, computeLayout, generateMixedNetwork, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
   resolveNodeStyle, buildGroupIndex, resolveUrl, serializeGraph, ForceSimulation, undocumentedConfigPaths,
   type GraphData, type GraphFormat,
 } from '../src/core/index';
@@ -638,5 +638,42 @@ describe('configuration value checks', () => {
     const r = sanitizeConfig(skin);
     expect(r.problems.map((p) => p.path)).toEqual(['links.target']);
     expect(describeUnknownKeys(skin)).toEqual([]);
+  });
+});
+
+describe('saved start view', () => {
+  const v3 = { dimension: '3d', target: [10.123456, -20, 5], halfHeight: 120.5, aspect: 1.5, direction: [0, 0.6, 0.8], up: [0, 1, 0] };
+
+  it('survives a round trip through the JSON format and is ignored by the others', () => {
+    const data = sample();
+    data.meta = { title: 'With view', dimension: '3d', view: parseSavedView(v3)! };
+    const back = parseGraph(serializeGraph(data, 'json')).graph;
+    expect(back.meta?.view).toEqual({ dimension: '3d', target: [10.123, -20, 5], halfHeight: 120.5, aspect: 1.5, direction: [0, 0.6, 0.8], up: [0, 1, 0] });
+    expect(parseGraph(serializeGraph(data, 'graphml')).graph.meta?.view).toBeUndefined();
+  });
+
+  it('rejects malformed views instead of breaking the import', () => {
+    expect(parseSavedView(null)).toBeUndefined();
+    expect(parseSavedView({ ...v3, dimension: '4d' })).toBeUndefined();
+    expect(parseSavedView({ ...v3, halfHeight: -1 })).toBeUndefined();
+    expect(parseSavedView({ ...v3, direction: undefined })).toBeUndefined();
+    expect(parseSavedView({ ...v3, target: [1, 2] })).toBeUndefined();
+    expect(parseSavedView({ dimension: '2d', target: [1, 2, 0], halfHeight: 50, aspect: 2 })).toEqual({ dimension: '2d', target: [1, 2, 0], halfHeight: 50, aspect: 2 });
+    const bad = parseGraph(JSON.stringify({ nodes: [{ id: 'a' }], edges: [], meta: { view: { dimension: '3d' } } }));
+    expect(bad.graph.meta?.view).toBeUndefined();
+    expect(bad.warnings.join(' ')).toContain('meta.view');
+  });
+
+  it('keeps everything that was visible when the window gets another shape', () => {
+    const v = parseSavedView(v3)!;
+    expect(framedHalfHeight(v, 1.5)).toBeCloseTo(120.5, 3);
+    expect(framedHalfHeight(v, 3)).toBeCloseTo(120.5, 3);
+    expect(framedHalfHeight(v, 0.75)).toBeCloseTo(241, 3);
+    expect(framedHalfHeight(v, 0.75) * 0.75).toBeGreaterThan(120.5 * 1.5 - 1e-9);
+  });
+
+  it('is used by default and can be switched off', () => {
+    expect(createConfig().camera.useSavedView).toBe(true);
+    expect(createConfig({ camera: { useSavedView: false } }).camera.useSavedView).toBe(false);
   });
 });

@@ -222,7 +222,7 @@ const { graph, warnings, format } = parseGraph(text, {
 {
   "format": "graphscape", "version": 1,
   "directed": true,
-  "meta": { "title": "My graph", "dimension": "2d" },
+  "meta": { "title": "My graph", "dimension": "2d", "view": { "dimension": "3d", "target": [0, 0, 0], "halfHeight": 150, "aspect": 1.6, "direction": [0, 0.5, 0.87] } },
   "nodes": [ { "id": "a", "label": "A", "sublabel": "first", "x": 0, "y": 0, "group": "g1",
                "url": "pages/a.html", "color": "#4e79a7", "shape": "circle", "size": 14, "props": { "year": 1999 } } ],
   "edges": [ { "id": "e1", "source": "a", "target": "a", "weight": 2.5, "label": "loop", "url": "x.html",
@@ -289,6 +289,8 @@ Start it with `npm run dev` or open `dist/editor/index.html` through `npm run se
 | Delete | **Del** or **Backspace** |
 | Undo / redo | **Ctrl+Z** / **Ctrl+Y** (or Ctrl+Shift+Z) |
 | Fit view | **F** |
+| Fixed views (3D) | **Views panel** at the top of the canvas: *Front*, *Right*, *Top*; **Ctrl**+click for *Back*, *Left*, *Bottom*; *Free* returns to the camera you had before. Numpad **1**, **3**, **7** (with Ctrl: opposite side) |
+| Start view | **Set start view** in the Views panel stores the current camera with the graph; *Go to start* returns to it, *Remove* deletes it |
 | Select tool, clear selection | **V**, **Esc** |
 | Open a linked page | **Ctrl**-click a node or edge with a URL, or the *Open link* button |
 | Open | **Ctrl+O** or *Open...* (also drag and drop a file onto the canvas) |
@@ -315,6 +317,14 @@ Rotate and scale need **two or more** selected nodes, because a single node has 
 * **Node**: label (multi-line, Enter inserts a break), subline, group, URL, color (see below), shape, size, pinned, card body (for `card` shapes). With several nodes selected the common values are shown and edits apply to all.
 * **Edge**: weight, label, URL, color, direction (graph default, directed, undirected), dashed, width, *Reverse*.
 * **Graph** (nothing selected): title, default direction, 3D rotation scheme, weight display, width by weight, and **Edit configuration...**, which opens the configuration dialog (below).
+
+### Views and the start view
+
+**Fixed views** (3D only). The *Views* panel on the canvas looks straight along an axis, as in most 3D editors: *Front* looks along -Z (the XY plane, what the 2D view shows), *Right* along -X (YZ plane), *Top* along -Y (XZ plane, front edge at the bottom). Ctrl+click, or Ctrl with the numpad key, shows the opposite side (*Back*, *Left*, *Bottom*), and the button then reads that name. The point looked at and the distance stay, and the camera glides there in a quarter of a second. *Free* is highlighted whenever the camera is not exactly on an axis; clicking it returns to the free camera you had before choosing a fixed view. Dragging the background (or the wheel) cancels a running glide. In 2D the axis buttons are hidden because the 2D view is the front view. The fixed views use the perspective camera, so parallel lines still converge slightly; a true orthographic projection is not implemented.
+
+**Start view.** *Set start view* stores the current camera with the graph (`meta.view` in the JSON file). Viewers (`camera.useSavedView`, default `true`) and the editor start with it when that graph is opened, instead of fitting the whole graph. It records **what is visible**, not raw camera numbers: the point looked at, the visible height, the viewing direction and rotation relative to the graph (3D), and the window shape it was saved in. Opened in a window with another shape, the viewer keeps everything that was visible when saving in view: a relatively narrower window shows more height, a wider one shows the saved height ("contain"). A layout that runs on opening because nodes have no coordinates does not move the saved view. Only the JSON format keeps the start view; GraphML, GML, DOT and CSV do not. A malformed `meta.view` is ignored with a warning.
+
+From code: `view.setViewDirection('front' | 'back' | 'right' | 'left' | 'top' | 'bottom')`, `view.getViewDirection()` (name or `null`), `view.restoreFreeView()`, `view.getSavedView()`, `view.applySavedView(v, animate?)`, event `camerachange`.
 
 ### Color fields
 
@@ -498,6 +508,7 @@ Matchers: `id`, `group`, `tag`, `prop: [key, value]` (all given keys must match)
 | `camera.zoomMin` / `zoomMax` | `0.02` / `60` | 2D zoom limits |
 | `camera.fitPadding` | `1.25` | margin when fitting |
 | `camera.autoFit` | `true` | fit on load and after a layout |
+| `camera.useSavedView` | `true` | start with the view saved in the graph (`meta.view`); `false` always fits the whole graph |
 | `camera.damping` | `false` | smooth camera motion (orbit mode) |
 | `camera.rotation` | `orbit` | `orbit` or `free` (3D) |
 
@@ -686,7 +697,7 @@ g.setPositions(computeLayout(g, 'tree', { direction: 'LR' }));   // headless lay
 
 ## Testing and development
 
-* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the configuration checks (invalid values with suggestions, typos, no false alarms for the defaults and the built-in themes), the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
+* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the configuration checks (invalid values with suggestions, typos, no false alarms for the defaults and the built-in themes), the saved start view (round trip, malformed input, framing for other window shapes), the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
 * The three.js view and the editor have **no automated tests**; they are covered by type checking and manual use. A short manual check after changes: load the samples, drag a node, box select, add and connect nodes, undo/redo, switch 2D/3D and both rotation schemes, use the gizmo in all three modes, run each layout, toggle full screen, open a link in each `links.target`.
 * Types: `npm run typecheck`. Keep `src/core` free of DOM and three.js imports so it stays testable in Node.
 * The editor only uses the public library API, so anything it does can be done from your own page.
