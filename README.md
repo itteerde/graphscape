@@ -222,7 +222,8 @@ const { graph, warnings, format } = parseGraph(text, {
 {
   "format": "graphscape", "version": 1,
   "directed": true,
-  "meta": { "title": "My graph", "dimension": "2d", "view": { "dimension": "3d", "target": [0, 0, 0], "halfHeight": 150, "aspect": 1.6, "direction": [0, 0.5, 0.87] } },
+  "meta": { "title": "My graph", "dimension": "2d", "view": { "dimension": "3d", "target": [0, 0, 0], "halfHeight": 150, "aspect": 1.6, "direction": [0, 0.5, 0.87] },
+            "views": [ { "name": "Overview", "view": { "dimension": "2d", "target": [0, 0, 0], "halfHeight": 200, "aspect": 1.6 } } ] },
   "nodes": [ { "id": "a", "label": "A", "sublabel": "first", "x": 0, "y": 0, "group": "g1",
                "url": "pages/a.html", "color": "#4e79a7", "shape": "circle", "size": 14, "props": { "year": 1999 } } ],
   "edges": [ { "id": "e1", "source": "a", "target": "a", "weight": 2.5, "label": "loop", "url": "x.html",
@@ -324,7 +325,26 @@ Rotate and scale need **two or more** selected nodes, because a single node has 
 
 **Start view.** *Set start view* stores the current camera with the graph (`meta.view` in the JSON file). Viewers (`camera.useSavedView`, default `true`) and the editor start with it when that graph is opened, instead of fitting the whole graph. It records **what is visible**, not raw camera numbers: the point looked at, the visible height, the viewing direction and rotation relative to the graph (3D), and the window shape it was saved in. Opened in a window with another shape, the viewer keeps everything that was visible when saving in view: a relatively narrower window shows more height, a wider one shows the saved height ("contain"). A layout that runs on opening because nodes have no coordinates does not move the saved view. Only the JSON format keeps the start view; GraphML, GML, DOT and CSV do not. A malformed `meta.view` is ignored with a warning.
 
-From code: `view.setViewDirection('front' | 'back' | 'right' | 'left' | 'top' | 'bottom')`, `view.getViewDirection()` (name or `null`), `view.restoreFreeView()`, `view.getSavedView()`, `view.applySavedView(v, animate?)`, event `camerachange`.
+**Saved views (for presentations).** Besides the start view a graph can carry any number of **named views** (`meta.views`). In the editor, the *Views* panel has a list to jump to a view, *Save view...* (stores the current camera under a name; an existing name is replaced after asking) and *Manage...*, a dialog to rename, update (replace with the current camera), delete and try each view, and to choose which one is the **start view** (the dot) or none. If a view is updated or replaced while it is the start view, the start view follows it. In a viewer a camera button with a menu of the names appears in the corner whenever the graph has saved views (`ui.views`, default `true`); the start view is marked with a star. Names are limited to 80 characters and must be unique. Like the start view, named views are kept by the JSON format only.
+
+From code: `view.getNamedViews()`, `view.goToNamedView(name)`, `view.updateViewsMenu()` (after changing `graph.meta.views` yourself), `view.setViewDirection('front' | 'back' | 'right' | 'left' | 'top' | 'bottom')`, `view.getViewDirection()` (name or `null`), `view.restoreFreeView()`, `view.getSavedView()`, `view.applySavedView(v, animate?)`, event `camerachange`.
+
+### Keyboard camera control and fly mode
+
+While the pointer is over the view (`interaction.cameraKeys`, default `true`; the keys are ignored while you type in a field):
+
+| Keys | 3D | 2D |
+| --- | --- | --- |
+| Arrow keys | turn the view around the point looked at in 15 degree steps (holding repeats in small steps); the graph turns in the direction of the arrow | pan |
+| Shift + arrow keys | pan | pan |
+| `+` / `-`, PageUp / PageDown, numpad `+` / `-` | zoom | zoom |
+| `.` (period, numpad period) | frame the selected nodes, or the whole graph without selection | same |
+| **Hold Space**, then W A S D | **fly**: forward, left, back, right | pan |
+| Q / E (while Space is held) | down / up | zoom out / in |
+| arrow keys (while Space is held) | look around without moving | |
+| Shift / Ctrl (while Space is held) | faster (3x) / slower (0.25x) | same |
+
+The fly speed is one screen height per second, so it feels the same close up and far away. A hint at the bottom of the view says that fly mode is active and disappears when Space is released. Fly keys are not passed on to other shortcuts of the page (in the editor, E and S would otherwise switch tools). Ctrl, Cmd and Alt combinations are never taken, so browser shortcuts such as Ctrl+Plus keep working.
 
 ### Color fields
 
@@ -568,6 +588,7 @@ With two or more node groups a **legend** appears in the bottom left corner (`ui
 | `interaction.dragNodes` / `select` / `multiSelect` / `hover` / `tooltip` | all `true` | switch features off for a read-only embed |
 | `interaction.gizmo` | `false` | transform gizmo for selected nodes (the editor turns it on) |
 | `interaction.axisLock` | `true` | X/Y/Z keys lock dragging to an axis |
+| `interaction.cameraKeys` | `true` | arrow keys, plus/minus, period and the Space+WASD fly mode, see [Keyboard camera control](#keyboard-camera-control-and-fly-mode) |
 | `interaction.openLinks` | `ctrl-click` | `ctrl-click`, `click`, `dblclick`, `never` |
 | `interaction.pickLimit` | `20000` | edge hit testing is skipped above this edge count |
 | `links.*` | | targets, base URL, badge, hint, chip: see [Website links](#linking-to-website-content) |
@@ -578,6 +599,7 @@ With two or more node groups a **legend** appears in the bottom left corner (`ui
 | --- | --- |
 | `ui.controls` | zoom, fit and 2D/3D buttons (default `true`) |
 | `ui.search` / `ui.help` | search box and help button, see [Search and help](#search-and-help) |
+| `ui.views` | button with a menu of the graph's saved views (default `true`; appears only when there are saved views) |
 | `ui.legend` | group legend (default `true`), see [Groups](#groups-legend-selection-visibility) |
 | `ui.stats` | performance overlay (default `false`), see [Performance overlay](#performance-overlay-and-benchmark) |
 | `ui.fullscreen` | full screen / back icon button in the corner (default `true`, the familiar four-corners icon); set `false` to remove it. `view.toggleFullscreen()` does the same from code |
@@ -697,7 +719,7 @@ g.setPositions(computeLayout(g, 'tree', { direction: 'LR' }));   // headless lay
 
 ## Testing and development
 
-* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the configuration checks (invalid values with suggestions, typos, no false alarms for the defaults and the built-in themes), the saved start view (round trip, malformed input, framing for other window shapes), the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
+* `npm test` runs the unit tests of the framework-free core: graph model, round trips through all formats, a yEd UML GraphML import, DOT parsing, malformed input, URL safety, edge geometry (clipping, parallel edges, loops), all layouts (including box-aware spacing and the tidy tree), the configuration merge and style resolution, the link gesture texts, weights as edge lengths in the force layout, the node search (fields, prefixes, quotes, minimum length, 10,000 nodes), the help lines, the legend and stats options, the configuration checks (invalid values with suggestions, typos, no false alarms for the defaults and the built-in themes), the saved start view and the named views (round trip, malformed input, duplicate names, framing for other window shapes), the commented configuration (documentation coverage of every option, comment stripping, minimal diff, typo detection), and the 1200-node network generator.
 * The three.js view and the editor have **no automated tests**; they are covered by type checking and manual use. A short manual check after changes: load the samples, drag a node, box select, add and connect nodes, undo/redo, switch 2D/3D and both rotation schemes, use the gizmo in all three modes, run each layout, toggle full screen, open a link in each `links.target`.
 * Types: `npm run typecheck`. Keep `src/core` free of DOM and three.js imports so it stays testable in Node.
 * The editor only uses the public library API, so anything it does can be done from your own page.
@@ -741,6 +763,7 @@ No other runtime dependencies: XML/GraphML, GML, DOT and CSV parsing, the layout
 * The performance numbers are CPU times; GPU time is not measured.
 * The search looks at nodes only (not edges) and is an exact substring search, not a fuzzy one.
 * Overwriting files needs Chrome, Edge or Opera; other browsers download copies.
+* Keyboard camera control and fly mode act only while the pointer is over the view; with several views on one page only the hovered one reacts.
 * In 3D, self loops lie in the XY plane and shapes are fixed solids (no per-node rotation yet).
 * yEd: groups are flattened, bend points, ports and tables are ignored, edges with arrows on both ends become undirected.
 * A single node cannot be rotated or scaled with the gizmo (it has no orientation or extent of its own).

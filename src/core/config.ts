@@ -137,6 +137,8 @@ export interface GraphscapeConfig {
     tooltip: boolean;
     /** Click a node to show a transform gizmo (arrows, plane handles, rotation rings, scale handles) at the center of the selection. */
     gizmo: boolean;
+    /** Keyboard camera control while the pointer is over the view: arrows, plus and minus, period, and Space+WASD fly mode. */
+    cameraKeys: boolean;
     /** Hold X, Y or Z while dragging nodes to restrict the movement to that axis (Z only in 3D). */
     axisLock: boolean;
     openLinks: 'click' | 'dblclick' | 'ctrl-click' | 'never';
@@ -161,6 +163,8 @@ export interface GraphscapeConfig {
   };
   ui: {
     controls: boolean;
+    /** Menu of the saved views (`meta.views`) of the graph; the button appears only when the graph has some. */
+    views: boolean;
     /** Search box in the corner: finds and selects nodes and groups while typing. */
     search: boolean;
     /** Legend of the node groups (colors, counts): click selects a group, the eye hides it. Shown when there are two or more groups. */
@@ -217,10 +221,11 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
   camera: { fov: 50, zoomMin: 0.02, zoomMax: 60, fitPadding: 1.25, autoFit: true, damping: false, useSavedView: true, rotation: 'orbit' },
   layout: { name: 'force', idealLength: 60, spacing: 40, gap: 14, weightMode: 'ignore', gravity: 0.05, direction: 'TB', seed: 1, autoRun: true },
   search: { minChars: 2, fields: ['label', 'sublabel', 'id', 'group', 'tags', 'props'], fitOnEnter: true },
-  interaction: { dragNodes: true, select: true, multiSelect: true, hover: true, tooltip: true, gizmo: false, axisLock: true, openLinks: 'ctrl-click', pickLimit: 20000 },
+  interaction: { dragNodes: true, select: true, multiSelect: true, hover: true, tooltip: true, gizmo: false, cameraKeys: true, axisLock: true, openLinks: 'ctrl-click', pickLimit: 20000 },
   links: { baseUrl: '', target: 'self', allowAbsolute: false, panelSandbox: 'allow-same-origin allow-scripts allow-popups allow-forms', badge: true, badgeColor: '#1c7ed6', badgeSize: 5, hint: true, chip: true, chipLabel: 'Open page' },
   ui: {
     controls: true,
+    views: true,
     search: true,
     legend: true,
     stats: false,

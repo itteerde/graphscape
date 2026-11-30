@@ -125,6 +125,7 @@ export const CONFIG_DOCS: Record<string, string> = {
   'interaction.hover': 'Highlight the item under the pointer.',
   'interaction.tooltip': 'Show a tooltip with details for the hovered item.',
   'interaction.gizmo': 'Show the transform gizmo (move, rotate, scale) for the selected nodes.',
+  'interaction.cameraKeys': 'Keyboard camera control while the pointer is over the view: arrow keys turn (3D) or pan, Shift+arrows pan, + and - zoom, period frames the selection, and Space+W A S D Q E flies.',
   'interaction.axisLock': 'Holding X, Y or Z while dragging a node locks the movement to that axis.',
   'interaction.openLinks': 'Gesture that opens the url of a node or edge: "ctrl-click" (default, keeps plain clicks for selecting), "click", "dblclick" or "never" (no links at all).',
   'interaction.pickLimit': 'Edges are not hit-tested above this edge count (speed).',
@@ -143,6 +144,7 @@ export const CONFIG_DOCS: Record<string, string> = {
 
   ui: 'Buttons, tooltip and panel around the canvas.',
   'ui.controls': 'Zoom, fit and 2D/3D buttons.',
+  'ui.views': 'Button with a menu of the named views saved in the graph (meta.views); it appears only when the graph has some.',
   'ui.search': 'Search box in the corner: finds and selects nodes and whole groups while you type (see search).',
   'ui.legend': 'Legend of the node groups in the bottom left corner (shown with two or more groups). Click a group to select it, Shift+click to add it, the eye hides or shows it.',
   'ui.stats': 'Performance overlay in the top right corner: frames per second while rendering, CPU time per frame, draw calls, triangles, layout and rebuild times, and a benchmark button. For measuring changes.',

@@ -66,6 +66,10 @@ button.primary { background: var(--ed-accent); border-color: var(--ed-accent); c
 .ed-views [hidden] { display: none; }
 .ed-view-btn { height: 26px; padding: 0 9px; font-size: 12px; }
 .ed-view-btn[aria-pressed="true"] { background: var(--ed-accent); border-color: var(--ed-accent); color: #fff; }
+.ed-view-select { height: 26px; font-size: 12px; max-width: 150px; padding: 0 6px; }
+.ed-views-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; max-height: 55vh; overflow: auto; }
+.ed-views-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.ed-views-row input[type="text"] { height: 28px; padding: 0 7px; background: var(--ed-panel-bg); border: 1px solid var(--ed-panel-border); border-radius: 4px; }
 .ed-hint { font-size: 12px; opacity: 0.75; margin: 8px 0 0; }
 .ed-code { width: 100%; min-height: 150px; padding: 6px 7px; font: 12px/1.35 ui-monospace, Consolas, monospace; background: var(--ed-panel-bg); border: 1px solid var(--ed-panel-border); border-radius: 4px; resize: vertical; }
 @media (max-width: 860px) {

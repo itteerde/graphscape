@@ -70,12 +70,20 @@ export interface SavedView {
   up?: Vec3;
 }
 
+/** A saved camera position with a name, listed in the views menu of viewers (`meta.views`). */
+export interface NamedView {
+  name: string;
+  view: SavedView;
+}
+
 export interface GraphMeta {
   title?: string;
   description?: string;
   dimension?: Dimension;
   /** Starting camera of the graph. Kept by the JSON format only. */
   view?: SavedView;
+  /** Named camera positions (for presentations); the start view is separate (`view`). Kept by the JSON format only. */
+  views?: NamedView[];
 }
 
 export interface GraphData {

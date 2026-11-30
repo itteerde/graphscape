@@ -1,4 +1,4 @@
-import type { SavedView, Vec3 } from './types';
+import type { NamedView, SavedView, Vec3 } from './types';
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(isNum);
@@ -31,4 +31,23 @@ export function roundSavedView(v: SavedView): SavedView {
  */
 export function framedHalfHeight(v: SavedView, aspect: number): number {
   return Math.max(v.halfHeight, (v.halfHeight * v.aspect) / Math.max(aspect, 1e-6));
+}
+
+/** The named views of a file. Entries without a usable name or view, and repeated names, are dropped and counted. */
+export function parseNamedViews(raw: unknown): { views: NamedView[]; dropped: number } {
+  const views: NamedView[] = [];
+  let dropped = 0;
+  if (!Array.isArray(raw)) return { views, dropped: raw === undefined ? 0 : 1 };
+  for (const item of raw) {
+    const name = typeof item?.name === 'string' ? item.name.trim().slice(0, 80) : '';
+    const view = parseSavedView(item?.view);
+    if (!name || !view || views.some((v) => v.name === name)) dropped++;
+    else views.push({ name, view });
+  }
+  return { views, dropped };
+}
+
+/** True when two views describe the same camera (compared at the stored precision). */
+export function sameSavedView(a: SavedView | undefined, b: SavedView | undefined): boolean {
+  return !!a && !!b && JSON.stringify(roundSavedView(a)) === JSON.stringify(roundSavedView(b));
 }

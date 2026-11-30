@@ -7,7 +7,7 @@ export interface HelpLine {
 }
 
 /** The controls that are actually available with this configuration, for the help popover. */
-export function helpLines(cfg: GraphscapeConfig, mac = false): HelpLine[] {
+export function helpLines(cfg: GraphscapeConfig, mac = false, opts: { hasViews?: boolean } = {}): HelpLine[] {
   const i = cfg.interaction;
   const dim3 = cfg.dimension === '3d';
   const lines: HelpLine[] = [];
@@ -25,6 +25,13 @@ export function helpLines(cfg: GraphscapeConfig, mac = false): HelpLine[] {
     if (cfg.links.chip) lines.push({ keys: `Select it, then "${cfg.links.chipLabel}"`, text: 'Open the page without a modifier key' });
   }
   if (cfg.ui.legend) lines.push({ keys: 'Group legend', text: 'Click selects a group, Shift+click adds it, the eye hides or shows it' });
+  if (cfg.interaction.cameraKeys) {
+    lines.push({ keys: 'Arrow keys', text: dim3 ? 'Turn the view in steps (Shift+arrows pan)' : 'Pan (the pointer must be over the view)' });
+    lines.push({ keys: '+  \u2212  or  PageUp, PageDown', text: 'Zoom' });
+    lines.push({ keys: '.  (period)', text: 'Frame the selected nodes, or everything' });
+    lines.push({ keys: 'Hold Space, then W A S D', text: dim3 ? 'Fly: forward, left, back, right; Q down, E up; arrows look; Shift faster, Ctrl slower' : 'Pan with W A S D; Q zooms out, E in' });
+  }
+  if (opts.hasViews && cfg.ui.views) lines.push({ keys: 'Views button', text: 'Jump to a saved camera position of this graph' });
   if (cfg.ui.search) lines.push({ keys: 'Search box', text: 'Find and select nodes while typing; Enter zooms to them. group:Sales, tag:x, id:n1 search one field' });
   if (cfg.ui.controls) lines.push({ keys: '+  \u2212  Fit  2D/3D', text: 'Zoom in, zoom out, fit the graph, switch 2D / 3D' });
   if (cfg.ui.fullscreen) lines.push({ keys: 'Full screen button', text: 'Full screen; Esc leaves it' });

@@ -1,7 +1,7 @@
 import classesGraphml from '../public/samples/classes.graphml?raw';
 import { describe, expect, it } from 'vitest';
 import {
-  Graph, computeLayout, generateMixedNetwork, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
+  Graph, computeLayout, generateMixedNetwork, parseNamedViews, sameSavedView, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
   resolveNodeStyle, buildGroupIndex, resolveUrl, serializeGraph, ForceSimulation, undocumentedConfigPaths,
   type GraphData, type GraphFormat,
 } from '../src/core/index';
@@ -675,5 +675,50 @@ describe('saved start view', () => {
   it('is used by default and can be switched off', () => {
     expect(createConfig().camera.useSavedView).toBe(true);
     expect(createConfig({ camera: { useSavedView: false } }).camera.useSavedView).toBe(false);
+  });
+});
+
+describe('named views', () => {
+  const view = (x: number) => ({ dimension: '2d', target: [x, 0, 0], halfHeight: 100, aspect: 1.6 });
+
+  it('keeps valid entries, drops broken or repeated ones and reports how many', () => {
+    const r = parseNamedViews([{ name: ' Overview ', view: view(0) }, { name: 'Overview', view: view(1) }, { name: '', view: view(2) }, { name: 'Bad', view: { dimension: '2d' } }, null, { name: 'Detail', view: view(3) }]);
+    expect(r.views.map((v) => v.name)).toEqual(['Overview', 'Detail']);
+    expect(r.views[0].view.target).toEqual([0, 0, 0]);
+    expect(r.dropped).toBe(4);
+    expect(parseNamedViews(undefined)).toEqual({ views: [], dropped: 0 });
+    expect(parseNamedViews('x').dropped).toBe(1);
+  });
+
+  it('round-trips through the JSON format together with the start view and warns about dropped ones', () => {
+    const data = sample();
+    data.meta = { title: 'T', view: parseNamedViews([{ name: 'A', view: view(5) }]).views[0].view, views: parseNamedViews([{ name: 'A', view: view(5) }, { name: 'B', view: view(6) }]).views };
+    const back = parseGraph(serializeGraph(data, 'json')).graph;
+    expect(back.meta?.views?.map((v) => v.name)).toEqual(['A', 'B']);
+    expect(sameSavedView(back.meta?.view, back.meta?.views?.[0].view)).toBe(true);
+    expect(sameSavedView(back.meta?.view, back.meta?.views?.[1].view)).toBe(false);
+    const bad = parseGraph(JSON.stringify({ nodes: [], edges: [], meta: { views: [{ name: 'ok', view: view(0) }, { nope: true }] } }));
+    expect(bad.graph.meta?.views).toHaveLength(1);
+    expect(bad.warnings.join(' ')).toContain('meta.views');
+  });
+
+  it('compares views at the stored precision', () => {
+    expect(sameSavedView(view(1) as never, { ...view(1), target: [1.0001, 0, 0] } as never)).toBe(true);
+    expect(sameSavedView(view(1) as never, view(2) as never)).toBe(false);
+    expect(sameSavedView(undefined, view(1) as never)).toBe(false);
+  });
+});
+
+describe('camera keys and views menu options', () => {
+  it('are on by default and show up in the help', () => {
+    const c = createConfig();
+    expect(c.interaction.cameraKeys).toBe(true);
+    expect(c.ui.views).toBe(true);
+    const text = (o?: object): string => helpLines(createConfig(), false, o).map((l) => `${l.keys} ${l.text}`).join('\n');
+    expect(text()).toContain('Hold Space');
+    expect(text()).not.toContain('Views button');
+    expect(text({ hasViews: true })).toContain('Views button');
+    const off = helpLines(createConfig({ interaction: { cameraKeys: false } })).map((l) => l.keys).join('|');
+    expect(off).not.toContain('Hold Space');
   });
 });

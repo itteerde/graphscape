@@ -6,11 +6,11 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
-  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
+  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, sameSavedView, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
   placeNewNodes, resolveEdgeStyle, resolveNodeStyle, resolveUrl,
 } from '../core/index';
 import type {
-  SavedView, SearchResult, ChangeKind, DeepPartial, Dimension, EdgeData, EdgeStyle, GraphData, GraphscapeConfig, LayoutName, LayoutOptions, NodeData, NodeStyle, Vec3,
+  NamedView, SavedView, SearchResult, ChangeKind, DeepPartial, Dimension, EdgeData, EdgeStyle, GraphData, GraphscapeConfig, LayoutName, LayoutOptions, NodeData, NodeStyle, Vec3,
 } from '../core/index';
 import { TextureCache, type TextImage } from './labels';
 import { injectStyles } from './styles';
@@ -137,6 +137,7 @@ type Drag =
 const ORTHO_HEIGHT = 400;
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const FLY_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const VIEW_DIRECTIONS: Record<ViewName, THREE.Vector3> = {
   front: new THREE.Vector3(0, 0, 1),
   back: new THREE.Vector3(0, 0, -1),
@@ -252,6 +253,13 @@ export class GraphView {
   private helpEl: HTMLDivElement | null = null;
   private helpButton: HTMLButtonElement | null = null;
   private pointerInside = false;
+  private viewsButton: HTMLButtonElement | null = null;
+  private viewMenuEl: HTMLDivElement | null = null;
+  private flyActive = false;
+  private flyKeys = new Set<string>();
+  private flyRaf = 0;
+  private flyLast = 0;
+  private flyHint: HTMLDivElement | null = null;
   private chipEl: HTMLButtonElement;
   private chipTarget: { kind: 'node' | 'edge'; id: string } | null = null;
 
@@ -744,6 +752,7 @@ export class GraphView {
     this.container.classList.remove('gs-pseudo-fullscreen');
     this.setAxisGuide(null);
     window.clearInterval(this.statsTimer);
+    cancelAnimationFrame(this.flyRaf);
     this.disposeGizmo();
     this.disposeControls();
     this.clearScene();
@@ -908,6 +917,7 @@ export class GraphView {
     }
     this.root.appendChild(el);
     this.controlsEl = el;
+    this.updateViewsMenu();
   }
 
   // ------------------------------------------------------------------ render loop
@@ -1258,6 +1268,7 @@ export class GraphView {
     this.dirtyNodes = this.dirtyEdges = false;
     this.updatePositions();
     this.updateLegend();
+    this.updateViewsMenu();
   }
 
   private edgeText(info: EdgeInfo): string {
@@ -1835,6 +1846,262 @@ export class GraphView {
     this.animatePose(t.clone().addScaledVector(dir, dist), t, up, animate ? 300 : 0);
   }
 
+  // ------------------------------------------------------------------ named views (menu)
+
+  /** The named camera positions stored in the graph (`meta.views`). */
+  getNamedViews(): NamedView[] {
+    return this._graph.meta.views ?? [];
+  }
+
+  /** Moves the camera to a named view; returns false when there is no view of that name. */
+  goToNamedView(name: string, animate = true): boolean {
+    const nv = this.getNamedViews().find((x) => x.name === name);
+    if (!nv) return false;
+    this.applySavedView(nv.view, animate);
+    return true;
+  }
+
+  /** Rebuilds the views button and menu after `graph.meta.views` changed (done automatically when a graph is loaded). */
+  updateViewsMenu(): void {
+    this.closeViewMenu();
+    this.viewsButton?.remove();
+    this.viewsButton = null;
+    if (!this.config.ui.views || !this.controlsEl || this.getNamedViews().length === 0) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'gs-btn gs-views-btn';
+    b.title = 'Saved views of this graph';
+    b.setAttribute('aria-label', 'Saved views');
+    b.setAttribute('aria-haspopup', 'menu');
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+    b.addEventListener('click', () => (this.viewMenuEl ? this.closeViewMenu() : this.openViewMenu()));
+    this.controlsEl.insertBefore(b, this.helpButton ?? null);
+    this.viewsButton = b;
+  }
+
+  private openViewMenu(): void {
+    this.closeViewMenu();
+    this.closeHelp();
+    const menu = document.createElement('div');
+    menu.className = 'gs-viewmenu gs-ui';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Saved views');
+    const start = this._graph.meta.view;
+    for (const nv of this.getNamedViews()) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = (sameSavedView(nv.view, start) ? '\u2605 ' : '') + nv.name;
+      item.title = sameSavedView(nv.view, start) ? 'Start view of this graph' : `Go to ${nv.name}`;
+      item.addEventListener('click', () => {
+        this.applySavedView(nv.view, true);
+        this.closeViewMenu();
+      });
+      menu.appendChild(item);
+    }
+    this.root.appendChild(menu);
+    this.viewMenuEl = menu;
+    this.viewsButton?.setAttribute('aria-expanded', 'true');
+    menu.querySelector<HTMLElement>('button')?.focus();
+  }
+
+  private closeViewMenu(): void {
+    this.viewMenuEl?.remove();
+    this.viewMenuEl = null;
+    this.viewsButton?.setAttribute('aria-expanded', 'false');
+  }
+
+  // ------------------------------------------------------------------ keyboard camera control and fly mode
+
+  /** Visible height of the view in world units at the point looked at. */
+  private visibleHeight(): number {
+    if (this.config.dimension === '2d') return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom;
+    return 2 * this.persp.position.distanceTo(this.controls.target) * Math.tan(THREE.MathUtils.degToRad(this.persp.fov) / 2);
+  }
+
+  /** Moves camera and target together along screen right (dx) and up (dy), in units of the visible height. */
+  private panBy(dx: number, dy: number): void {
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const h = this.visibleHeight();
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    const move = right.multiplyScalar(dx * h).addScaledVector(up, dy * h);
+    cam.position.add(move);
+    this.controls.target.add(move);
+    this.controls.update();
+    this.requestRender();
+  }
+
+  /** Turns the 3D view around the point looked at by the given angles (radians). */
+  private orbitBy(dTheta: number, dPhi: number, animate: boolean): void {
+    const cam = this.persp;
+    const target = this.controls.target.clone();
+    const off = cam.position.clone().sub(target);
+    const up = cam.up.clone();
+    if (this.orbit) {
+      const s = new THREE.Spherical().setFromVector3(off);
+      s.theta += dTheta;
+      s.phi = Math.min(Math.PI - 0.001, Math.max(0.001, s.phi + dPhi));
+      off.setFromSpherical(s);
+    } else {
+      const right = new THREE.Vector3().crossVectors(off.clone().negate(), up).normalize();
+      const q = new THREE.Quaternion().setFromAxisAngle(up.clone().normalize(), dTheta).multiply(new THREE.Quaternion().setFromAxisAngle(right, dPhi));
+      off.applyQuaternion(q);
+      up.applyQuaternion(q);
+    }
+    this.animatePose(target.clone().add(off), target, up, animate ? 120 : 0);
+  }
+
+  /** Keys that move the camera while the pointer is over the view. Returns true when the key was used. */
+  private handleCameraKey(e: KeyboardEvent): boolean {
+    if (!this.config.interaction.cameraKeys || !this.pointerInside) return false;
+    if ((e.target as HTMLElement | null)?.matches?.('button, a, [contenteditable]') && e.code === 'Space') return false;
+    const consume = (): true => {
+      e.preventDefault();
+      e.stopImmediatePropagation(); // the editor's own shortcuts must not react to fly keys
+      return true;
+    };
+    const dim3 = this.config.dimension === '3d';
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (this.flyActive && (e.code === 'ControlLeft' || e.code === 'ControlRight')) this.flyKeys.add(e.code);
+      return false;
+    }
+    if (e.code === 'Space') {
+      if (!this.flyActive) this.startFly();
+      return consume();
+    }
+    if (this.flyActive) {
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        this.flyKeys.add(e.code);
+        return false;
+      }
+      if (FLY_CODES.has(e.code)) {
+        this.flyKeys.add(e.code);
+        if (!this.flyRaf) this.flyRaf = requestAnimationFrame(this.tickFly);
+        return consume();
+      }
+    }
+    const step = e.repeat ? 0.02 : 0.12; // fraction of the visible height
+    const angle = THREE.MathUtils.degToRad(e.repeat ? 3 : 15);
+    switch (e.code) {
+      case 'ArrowLeft':
+      case 'ArrowRight':
+      case 'ArrowUp':
+      case 'ArrowDown': {
+        const sx = e.code === 'ArrowLeft' ? -1 : e.code === 'ArrowRight' ? 1 : 0;
+        const sy = e.code === 'ArrowUp' ? 1 : e.code === 'ArrowDown' ? -1 : 0;
+        if (e.shiftKey || !dim3) this.panBy(sx * step, sy * step);
+        else this.orbitBy(-sx * angle, -sy * angle, !e.repeat); // the graph turns in the direction of the arrow
+        return consume();
+      }
+      case 'PageUp':
+        this.zoomBy(e.repeat ? 1.04 : 1.25);
+        return consume();
+      case 'PageDown':
+        this.zoomBy(e.repeat ? 1 / 1.04 : 1 / 1.25);
+        return consume();
+      case 'Period':
+      case 'NumpadDecimal': {
+        const sel = [...this.selNodes];
+        this.fit(sel.length ? sel : undefined);
+        return consume();
+      }
+      default:
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          this.zoomBy(e.repeat ? 1.04 : 1.25);
+          return consume();
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          this.zoomBy(e.repeat ? 1 / 1.04 : 1 / 1.25);
+          return consume();
+        }
+        return false;
+    }
+  }
+
+  private cameraKeyUp(e: KeyboardEvent): void {
+    if (e.code === 'Space' && this.flyActive) {
+      this.stopFly();
+      return;
+    }
+    this.flyKeys.delete(e.code);
+  }
+
+  private startFly(): void {
+    this.flyActive = true;
+    this.flyLast = 0;
+    if (!this.flyHint) {
+      const h = document.createElement('div');
+      h.className = 'gs-flyhint gs-ui';
+      h.textContent = this.config.dimension === '3d'
+        ? 'Fly mode: W A S D move, Q down, E up, arrow keys look, Shift faster, Ctrl slower. Release Space to leave.'
+        : 'Fly mode: W A S D pan, Q zoom out, E zoom in, Shift faster. Release Space to leave.';
+      this.root.appendChild(h);
+      this.flyHint = h;
+    }
+  }
+
+  private stopFly(): void {
+    this.flyActive = false;
+    this.flyKeys.clear();
+    cancelAnimationFrame(this.flyRaf);
+    this.flyRaf = 0;
+    this.flyHint?.remove();
+    this.flyHint = null;
+  }
+
+  private tickFly = (now: number): void => {
+    this.flyRaf = 0;
+    if (!this.flyActive || this.disposed) return;
+    const move = [...this.flyKeys].some((c) => FLY_CODES.has(c));
+    if (!move) {
+      this.flyLast = 0;
+      return;
+    }
+    const dt = Math.min(0.05, this.flyLast ? (now - this.flyLast) / 1000 : 0.016);
+    this.flyLast = now;
+    const k = this.flyKeys;
+    const factor = (k.has('ShiftLeft') || k.has('ShiftRight') ? 3 : 1) * (k.has('ControlLeft') || k.has('ControlRight') ? 0.25 : 1);
+    const axis = (plus: string, minus: string): number => (k.has(plus) ? 1 : 0) - (k.has(minus) ? 1 : 0);
+    const fwd = axis('KeyW', 'KeyS');
+    const side = axis('KeyD', 'KeyA');
+    const lift = axis('KeyE', 'KeyQ');
+    const yaw = axis('ArrowLeft', 'ArrowRight');
+    const pitch = axis('ArrowUp', 'ArrowDown');
+    const speed = this.visibleHeight() * 0.9 * factor * dt; // a screen height per second, faster when far away
+    if (this.config.dimension === '2d') {
+      this.panBy((side * speed) / this.visibleHeight(), (fwd * speed) / this.visibleHeight());
+      if (lift) {
+        const c = this.config.camera;
+        this.ortho.zoom = Math.min(c.zoomMax, Math.max(c.zoomMin, this.ortho.zoom * Math.pow(1.8, lift * dt * factor)));
+        this.ortho.updateProjectionMatrix();
+        this.controls.update();
+        this.requestRender();
+      }
+    } else {
+      const cam = this.persp;
+      const forward = new THREE.Vector3();
+      cam.getWorldDirection(forward);
+      const up = cam.up.clone().normalize();
+      const right = new THREE.Vector3().crossVectors(forward, up).normalize();
+      const delta = forward.clone().multiplyScalar(fwd * speed).addScaledVector(right, side * speed).addScaledVector(up, lift * speed);
+      cam.position.add(delta);
+      this.controls.target.add(delta);
+      if (yaw || pitch) {
+        const dist = cam.position.distanceTo(this.controls.target);
+        const look = forward.clone();
+        look.applyAxisAngle(up, yaw * 0.9 * dt * factor);
+        const turned = look.clone().applyAxisAngle(right, pitch * 0.9 * dt * factor);
+        if (Math.abs(turned.dot(up)) < 0.995) look.copy(turned); // stay clear of looking straight up or down
+        this.controls.target.copy(cam.position).addScaledVector(look, dist);
+      }
+      this.controls.update();
+      this.requestRender();
+    }
+    this.flyRaf = requestAnimationFrame(this.tickFly);
+  };
+
   // ------------------------------------------------------------------ groups: legend, selection, visibility
 
   /** The node groups in order of first appearance; `name` is null for nodes without a group. */
@@ -2217,7 +2484,7 @@ export class GraphView {
     title.className = 'gs-help-title';
     title.textContent = 'Controls';
     box.appendChild(title);
-    for (const l of helpLines(this.config, mac)) {
+    for (const l of helpLines(this.config, mac, { hasViews: this.getNamedViews().length > 0 })) {
       const row = document.createElement('div');
       row.className = 'gs-help-row';
       const k = document.createElement('b');
@@ -2316,6 +2583,7 @@ export class GraphView {
   private onPointerDown = (e: PointerEvent): void => {
     cancelAnimationFrame(this.camAnimRaf);
     if (this.helpEl && !(e.target as Element).closest?.('.gs-help, .gs-help-btn')) this.closeHelp();
+    if (this.viewMenuEl && !(e.target as Element).closest?.('.gs-viewmenu, .gs-views-btn')) this.closeViewMenu();
     if ((e.target as Element).closest?.('.gs-ui')) return;
     this.pointerIsDown = true;
     this.requestRender();
@@ -2606,6 +2874,8 @@ export class GraphView {
     this.setSnap(e.ctrlKey || e.metaKey);
     const typing = !!(e.target as HTMLElement | null)?.matches?.('input, textarea, select');
     if (e.key === 'Escape' && this.helpEl) this.closeHelp();
+    if (e.key === 'Escape' && this.viewMenuEl) this.closeViewMenu();
+    if (!typing && this.handleCameraKey(e)) return;
     if (e.key === '?' && this.pointerInside && !typing && this.config.ui.help) {
       e.preventDefault();
       this.toggleHelp();
@@ -2623,11 +2893,13 @@ export class GraphView {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.setSnap(e.ctrlKey || e.metaKey);
+    this.cameraKeyUp(e);
     const k = e.key.toLowerCase();
     if ((k === 'x' || k === 'y' || k === 'z') && this.axisKeys.delete(k)) this.refreshAxisDrag();
   };
 
   private onBlur = (): void => {
+    this.stopFly();
     if (this.axisKeys.size) {
       this.axisKeys.clear();
       this.refreshAxisDrag();

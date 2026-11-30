@@ -1,6 +1,6 @@
 import './editor.css';
 import {
-  FORMATS, Graph, GraphView, mergeConfig, describeUnknownKeys, hexToRgb, minimalUserConfig, sanitizeConfig, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
+  FORMATS, Graph, GraphView, mergeConfig, describeUnknownKeys, hexToRgb, minimalUserConfig, sameSavedView, sanitizeConfig, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
   generateClustered, parseGraph, parseJsonc, serializeGraph, themes, type ViewName,
   type DeepPartial, type EdgeData, type GraphData, type GraphFormat, type GraphscapeConfig, type LayoutName, type NodeData, type NodeShape,
 } from '../lib/index';
@@ -1011,9 +1011,140 @@ const clearStartButton = h('button', { class: 'ed-view-btn', textContent: 'Remov
   delete graph.meta.view;
   commit();
 } });
+const viewSelect = h('select', { class: 'ed-view-select', title: 'Go to a saved view', 'aria-label': 'Saved views', onchange: () => {
+  const name = viewSelect.value;
+  viewSelect.value = '';
+  if (name) view.goToNamedView(name);
+} });
+const saveViewButton = h('button', { class: 'ed-view-btn', textContent: 'Save view\u2026', title: 'Save the current camera position under a name. Viewers get a button with a menu of the saved views (JSON files only).', onclick: () => void saveViewAs() });
+const manageViewsButton = h('button', { class: 'ed-view-btn', textContent: 'Manage\u2026', title: 'Rename, update or delete saved views and choose the start view', onclick: () => openViewsDialog() });
+
+/** Small modal asking for one line of text. Resolves to the trimmed text, or null when cancelled or empty. */
+function askText(title: string, label: string, initial: string, okLabel = 'OK'): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'text', value: initial, maxLength: 80, 'aria-label': label });
+    const dlg = h('dialog', { class: 'ed-dialog ed-small', 'aria-label': title });
+    const ok = h('button', { class: 'primary', textContent: okLabel, onclick: () => dlg.close('ok') });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        ok.click();
+      }
+    });
+    dlg.append(h('div', { class: 'ed-dialog-body' },
+      h('h2', { class: 'ed-title', textContent: title }),
+      h('label', { class: 'ed-field' }, h('span', { textContent: label }), input),
+      h('div', { class: 'ed-actions' }, ok, h('button', { textContent: 'Cancel', onclick: () => dlg.close('cancel') })),
+    ));
+    dlg.addEventListener('close', () => {
+      const value = dlg.returnValue === 'ok' ? input.value.trim() : '';
+      dlg.remove();
+      resolve(value || null);
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    input.focus();
+    input.select();
+  });
+}
+
+function viewsChanged(note: string): void {
+  commit();
+  view.updateViewsMenu();
+  message = note;
+  refreshChrome();
+}
+
+/** Stores the current camera as a named view; an existing name is replaced after asking. */
+async function saveViewAs(): Promise<void> {
+  const list = [...(graph.meta.views ?? [])];
+  const name = await askText('Save view', 'Name', `View ${list.length + 1}`, 'Save');
+  if (!name) return;
+  const at = list.findIndex((v) => v.name === name);
+  if (at >= 0) {
+    const answer = await ask(`Replace "${name}"?`, 'A saved view with this name exists. Replace it with the current camera position?', [
+      { label: 'Replace', value: 'ok', primary: true },
+      { label: 'Cancel', value: 'cancel' },
+    ]);
+    if (answer !== 'ok') return;
+  }
+  const saved = view.getSavedView();
+  if (at >= 0) {
+    if (sameSavedView(graph.meta.view, list[at].view)) graph.meta.view = saved; // the start view follows its entry
+    list[at] = { name, view: saved };
+  } else list.push({ name, view: saved });
+  graph.meta.views = list;
+  viewsChanged(`Saved view "${name}". Only the JSON format keeps saved views.`);
+}
+
+const viewsDialogList = h('div', { class: 'ed-views-list' });
+const viewsDialog = h('dialog', { class: 'ed-dialog', 'aria-label': 'Saved views' },
+  h('div', { class: 'ed-dialog-body' },
+    h('h2', { class: 'ed-title', textContent: 'Saved views' }),
+    h('p', { class: 'ed-muted', textContent: 'Viewers show these in a menu. The start view (marked with a dot) is where a viewer or the editor begins when this graph is opened.' }),
+    viewsDialogList,
+    h('div', { class: 'ed-actions' },
+      h('button', { textContent: 'Save current view as new\u2026', onclick: async () => { await saveViewAs(); renderViewsDialog(); } }),
+      h('button', { textContent: 'Close', onclick: () => viewsDialog.close() }),
+    ),
+  ),
+);
+document.body.append(viewsDialog);
+
+function renderViewsDialog(): void {
+  const list = graph.meta.views ?? [];
+  const start = graph.meta.view;
+  const row = (radio: HTMLElement, name: HTMLElement, buttons: HTMLElement[]): HTMLElement => h('div', { class: 'ed-views-row' }, radio, name, h('div', { class: 'ed-row' }, ...buttons));
+  const radio = (checked: boolean, label: string, onPick: () => void): HTMLInputElement => h('input', { type: 'radio', name: 'startview', checked, title: label, 'aria-label': label, onchange: onPick });
+  const rows: HTMLElement[] = [
+    row(radio(!start, 'No start view', () => { delete graph.meta.view; viewsChanged('Start view removed.'); renderViewsDialog(); }), h('span', { class: 'ed-muted', textContent: 'No start view: the whole graph is fitted on opening' }), []),
+  ];
+  list.forEach((nv, i) => {
+    const nameInput = h('input', { type: 'text', value: nv.name, maxLength: 80, 'aria-label': `Name of ${nv.name}` });
+    nameInput.addEventListener('change', () => {
+      const next = nameInput.value.trim();
+      if (!next || list.some((v, j) => j !== i && v.name === next)) {
+        nameInput.value = nv.name; // empty or already used
+        return;
+      }
+      graph.meta.views = list.map((v, j) => (j === i ? { ...v, name: next } : v));
+      viewsChanged(`Renamed to "${next}".`);
+      renderViewsDialog();
+    });
+    rows.push(row(
+      radio(sameSavedView(start, nv.view), `Use "${nv.name}" as the start view`, () => { graph.meta.view = { ...nv.view }; viewsChanged(`"${nv.name}" is the start view.`); renderViewsDialog(); }),
+      nameInput,
+      [
+        h('button', { textContent: 'Go', title: 'Move the camera to this view', onclick: () => view.applySavedView(nv.view, true) }),
+        h('button', { textContent: 'Update', title: 'Replace this view with the current camera position', onclick: () => {
+          const saved = view.getSavedView();
+          if (sameSavedView(graph.meta.view, nv.view)) graph.meta.view = saved;
+          graph.meta.views = list.map((v, j) => (j === i ? { ...v, view: saved } : v));
+          viewsChanged(`Updated "${nv.name}".`);
+          renderViewsDialog();
+        } }),
+        h('button', { class: 'danger', textContent: 'Delete', onclick: () => {
+          graph.meta.views = list.filter((_, j) => j !== i);
+          if (!graph.meta.views.length) delete graph.meta.views;
+          viewsChanged(`Deleted "${nv.name}".`);
+          renderViewsDialog();
+        } }),
+      ],
+    ));
+  });
+  if (!list.length) rows.push(h('p', { class: 'ed-muted', textContent: 'No saved views yet. Move the camera where you want it and use "Save current view as new".' }));
+  viewsDialogList.replaceChildren(...rows);
+}
+
+function openViewsDialog(): void {
+  renderViewsDialog();
+  if (!viewsDialog.open) viewsDialog.showModal();
+}
+
 const viewsPanel = h('div', { class: 'ed-views', role: 'group', 'aria-label': 'Views' },
   axisGroup,
   h('div', { class: 'ed-views-group' }, setStartButton, goStartButton, clearStartButton),
+  h('div', { class: 'ed-views-group' }, viewSelect, saveViewButton, manageViewsButton),
 );
 $('stage').append(viewsPanel);
 
@@ -1029,6 +1160,14 @@ function syncViewsPanel(): void {
   const has = !!graph.meta.view;
   goStartButton.disabled = !has;
   clearStartButton.disabled = !has;
+  const names = (graph.meta.views ?? []).map((v) => v.name);
+  const key = names.join('\u0000');
+  if (viewSelect.dataset.names !== key) {
+    viewSelect.dataset.names = key;
+    viewSelect.replaceChildren(h('option', { value: '', textContent: names.length ? 'Saved views\u2026' : 'No saved views' }), ...names.map((n) => h('option', { value: n, textContent: n })));
+    viewSelect.value = '';
+  }
+  viewSelect.disabled = names.length === 0;
 }
 view.on('camerachange', syncViewsPanel);
 view.on('dimensionchange', syncViewsPanel);

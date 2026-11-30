@@ -1,7 +1,7 @@
 import { GraphBuilder, toBool, toNumber } from './builder';
 import type { EdgeData, GraphData, ImportResult, NodeData, NodeShape, PropValue } from '../types';
 import { NODE_SHAPES } from '../types';
-import { parseSavedView } from '../saved-view';
+import { parseNamedViews, parseSavedView } from '../saved-view';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -81,6 +81,11 @@ export function parseJson(text: string): ImportResult {
     const sv = parseSavedView(raw.meta.view);
     if (sv) b.meta.view = sv;
     else if (raw.meta.view !== undefined) b.warnings.push('meta.view is not a valid saved view and was ignored');
+    if (raw.meta.views !== undefined) {
+      const nv = parseNamedViews(raw.meta.views);
+      if (nv.views.length) b.meta.views = nv.views;
+      if (nv.dropped) b.warnings.push(`${nv.dropped} entr${nv.dropped === 1 ? 'y' : 'ies'} of meta.views could not be used and ${nv.dropped === 1 ? 'was' : 'were'} ignored`);
+    }
   }
   const order: string[] = [];
   rawNodes.forEach((rn, i) => {
