@@ -1,7 +1,7 @@
 import classesGraphml from '../public/samples/classes.graphml?raw';
 import { describe, expect, it } from 'vitest';
 import {
-  Graph, computeLayout, generateMixedNetwork, parseNamedViews, sameSavedView, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
+  Graph, computeLayout, generateMixedNetwork, viewSlug, findViewByUrlName, parseNamedViews, sameSavedView, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
   resolveNodeStyle, buildGroupIndex, resolveUrl, serializeGraph, ForceSimulation, undocumentedConfigPaths,
   type GraphData, type GraphFormat,
 } from '../src/core/index';
@@ -720,5 +720,117 @@ describe('camera keys and views menu options', () => {
     expect(text({ hasViews: true })).toContain('Views button');
     const off = helpLines(createConfig({ interaction: { cameraKeys: false } })).map((l) => l.keys).join('|');
     expect(off).not.toContain('Hold Space');
+  });
+});
+
+describe('self loop size', () => {
+  const body = (r = 7): geometry.Body => ({ pos: [0, 0, 0], hw: r, hh: r, ellipse: true });
+  const opts = { spacing: 16, segments: 16, dim3: false, loopScale: 2 };
+  const widest = (pts: [number, number, number][]): number => {
+    let m = 0;
+    for (const a of pts) for (const b of pts) m = Math.max(m, geometry.dist3(a, b));
+    return m;
+  };
+
+  it('is twice as wide as a round node with the default and reaches a bounded distance', () => {
+    expect(createConfig().edge.loopSize).toBe(2);
+    const b = body();
+    const p = geometry.edgePath(b, b, 0, 1, false, true, opts);
+    expect(widest(p)).toBeGreaterThan(24);
+    expect(widest(p)).toBeLessThan(28.01);
+    const reach = Math.max(...p.map((q) => Math.hypot(q[0], q[1])));
+    expect(reach).toBeCloseTo(30.45, 0); // diameter 28 + 0.35 * node radius from the node center
+    for (const q of p) expect(geometry.inside(q, b, false)).toBe(false);
+  });
+
+  it('scales with the setting and the node size, and further loops grow', () => {
+    const small = geometry.edgePath(body(), body(), 0, 1, false, true, { ...opts, loopScale: 1 });
+    const big = geometry.edgePath(body(), body(), 0, 1, false, true, { ...opts, loopScale: 3 });
+    expect(widest(big)).toBeGreaterThan(widest(small) * 2.5);
+    const node20 = geometry.edgePath(body(10), body(10), 0, 1, false, true, opts);
+    expect(widest(node20)).toBeGreaterThan(widest(geometry.edgePath(body(), body(), 0, 1, false, true, opts)) * 1.3);
+    const second = geometry.edgePath(body(), body(), 1, 2, false, true, opts);
+    expect(widest(second)).toBeGreaterThan(widest(geometry.edgePath(body(), body(), 0, 2, false, true, opts)));
+  });
+
+  it('puts the text beyond the far point of the loop, outside the loop and the node', () => {
+    const b = body();
+    const p = geometry.edgePath(b, b, 0, 1, false, true, opts);
+    const label = geometry.loopLabelPoint(p, b.pos, 30, 6);
+    const reach = Math.max(...p.map((q) => Math.hypot(q[0], q[1])));
+    expect(Math.hypot(label[0], label[1])).toBeGreaterThan(reach + 2);
+    const w = geometry.loopLabelPoint(p, b.pos, 30, 6);
+    const tall = geometry.loopLabelPoint(p, b.pos, 6, 30);
+    expect(Math.hypot(tall[0] - w[0], tall[1] - w[1])).toBeGreaterThan(0);
+  });
+});
+
+describe('force layout leaves a flat start in 3D', () => {
+  const k6 = (z: number): Graph => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const nodes = ids.map((id, i) => ({ id, x: 60 * Math.cos((i / 6) * Math.PI * 2), y: 60 * Math.sin((i / 6) * Math.PI * 2), z }));
+    const edges: { id: string; source: string; target: string }[] = [];
+    for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) edges.push({ id: `e${i}${j}`, source: ids[i], target: ids[j] });
+    return new Graph({ nodes, edges });
+  };
+  const zExtent = (p: Map<string, [number, number, number]>): number => {
+    const z = [...p.values()].map((v) => v[2]);
+    return Math.max(...z) - Math.min(...z);
+  };
+
+  it('uses the third dimension when all nodes start in a plane', () => {
+    const p = computeLayout(k6(0), 'force', { dimension: '3d', idealLength: 50, iterations: 400 });
+    expect(zExtent(p)).toBeGreaterThan(20);
+    const again = computeLayout(k6(0), 'force', { dimension: '3d', idealLength: 50, iterations: 400 });
+    expect(JSON.stringify([...again])).toBe(JSON.stringify([...p])); // seeded: the same result every time
+  });
+
+  it('stays flat in 2D, keeps a start that is already spread out, and does not move pinned nodes', () => {
+    expect(zExtent(computeLayout(k6(0), 'force', { dimension: '2d', iterations: 200 }))).toBe(0);
+    const g = k6(0);
+    g.getNode('a')!.z = 40;
+    g.getNode('b')!.z = -40;
+    const sim = new ForceSimulation(g, { dimension: '3d', idealLength: 50, gravity: 0.05, weightMode: 'ignore', seed: 1 });
+    expect(sim.pos[2]).toBe(40);
+    expect(sim.pos[5]).toBe(-40);
+    expect(sim.pos[8]).toBe(0); // c was not touched: the start was not flat
+    const pinned = k6(0);
+    pinned.getNode('a')!.pinned = true;
+    const sim2 = new ForceSimulation(pinned, { dimension: '3d', idealLength: 50, gravity: 0.05, weightMode: 'ignore', seed: 1 });
+    expect(sim2.pos[2]).toBe(0);
+    expect(Math.abs(sim2.pos[5]) + Math.abs(sim2.pos[8])).toBeGreaterThan(0);
+  });
+});
+
+describe('views from the page address and hidden groups', () => {
+  const views = parseNamedViews([
+    { name: 'Overview', view: { dimension: '2d', target: [0, 0, 0], halfHeight: 100, aspect: 1.6 } },
+    { name: 'Café Detail', view: { dimension: '2d', target: [5, 5, 0], halfHeight: 20, aspect: 1.6 } },
+  ]).views;
+
+  it('finds a view by exact name, ignoring case, or in URL form', () => {
+    expect(findViewByUrlName(views, 'Overview')?.name).toBe('Overview');
+    expect(findViewByUrlName(views, 'overview')?.name).toBe('Overview');
+    expect(findViewByUrlName(views, 'cafe-detail')?.name).toBe('Café Detail');
+    expect(findViewByUrlName(views, 'Café Detail')?.name).toBe('Café Detail');
+    expect(findViewByUrlName(views, 'section-3')).toBeUndefined();
+    expect(findViewByUrlName(views, '  ')).toBeUndefined();
+    expect(viewSlug('  Café -- Detail! ')).toBe('cafe-detail');
+  });
+
+  it('keeps the hidden groups of a saved view and ignores nonsense in that list', () => {
+    const v = parseSavedView({ dimension: '2d', target: [0, 0, 0], halfHeight: 10, aspect: 1, hiddenGroups: ['Sales', null, 5, 'Design'] })!;
+    expect(v.hiddenGroups).toEqual(['Sales', null, 'Design']);
+    expect(parseSavedView({ dimension: '2d', target: [0, 0, 0], halfHeight: 10, aspect: 1 })!.hiddenGroups).toBeUndefined();
+    const g = sample();
+    g.meta = { views: [{ name: 'Only A', view: v }] };
+    expect(parseGraph(serializeGraph(g, 'json')).graph.meta?.views?.[0].view.hiddenGroups).toEqual(['Sales', null, 'Design']);
+  });
+
+  it('has the new options on by default', () => {
+    expect(createConfig().ui.viewHash).toBe(true);
+    expect(createConfig().layout.animate).toBe(true);
+    expect(createConfig().edge.arrowSize).toBe(7);
+    expect(createConfig({ weight: { show: 'never' } }).weight.show).toBe('never');
   });
 });

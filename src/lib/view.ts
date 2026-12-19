@@ -6,7 +6,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
-  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, sameSavedView, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
+  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, findViewByUrlName, sameSavedView, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
   placeNewNodes, resolveEdgeStyle, resolveNodeStyle, resolveUrl,
 } from '../core/index';
 import type {
@@ -233,6 +233,9 @@ export class GraphView {
   private dimButton: HTMLButtonElement | null = null;
   private fsButton: HTMLButtonElement | null = null;
   private warnedConfig = new Set<string>();
+  private silentSim = false;
+  private silentTimer = 0;
+  private busyEl: HTMLDivElement | null = null;
   private hiddenGroups = new Set<string>();
   private legendEl: HTMLDivElement | null = null;
   private legendRows: { key: string; ids: string[]; row: HTMLElement }[] = [];
@@ -338,6 +341,7 @@ export class GraphView {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    window.addEventListener('hashchange', this.onHashChange);
     if (typeof ResizeObserver !== 'undefined') {
       this.ro = new ResizeObserver(() => this.resize());
       this.ro.observe(container);
@@ -489,6 +493,11 @@ export class GraphView {
     if (name === 'force') {
       this.sim = new ForceSimulation(g, lo);
       this.simName = name;
+      if (!cfg.layout.animate) {
+        this.silentSim = true; // nothing is drawn until the layout is finished
+        this.showBusy();
+        this.silentTimer = window.setTimeout(this.silentStep, 0);
+      }
       this.requestRender();
       return new Promise<void>((resolve) => {
         this.simResolve = resolve;
@@ -506,6 +515,12 @@ export class GraphView {
 
   stopLayout(completed = false): void {
     if (!this.sim) return;
+    if (this.silentSim) {
+      window.clearTimeout(this.silentTimer);
+      if (!completed) this.sim.commit(this._graph); // stopped early: keep what has been calculated so far
+      this.silentSim = false;
+      this.hideBusy();
+    }
     this.sim = null;
     const resolve = this.simResolve;
     this.simResolve = null;
@@ -749,6 +764,8 @@ export class GraphView {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    window.removeEventListener('hashchange', this.onHashChange);
+    window.clearTimeout(this.silentTimer);
     this.container.classList.remove('gs-pseudo-fullscreen');
     this.setAxisGuide(null);
     window.clearInterval(this.statsTimer);
@@ -782,7 +799,8 @@ export class GraphView {
 
   private afterLoad(): void {
     const missing = this._graph.nodes.some((n) => n.x === undefined || n.y === undefined);
-    const saved = this.config.camera.useSavedView ? this._graph.meta.view : undefined;
+    const requested = this.requestedView();
+    const saved = requested?.view ?? (this.config.camera.useSavedView ? this._graph.meta.view : undefined);
     if (saved && saved.dimension !== this.config.dimension) this.setDimension(saved.dimension);
     this.pendingView = saved ?? null;
     this.holdSavedView = !!saved;
@@ -931,7 +949,7 @@ export class GraphView {
     this.raf = 0;
     if (this.disposed) return;
     this.frame();
-    if (this.sim || this.needsContinuousFrames) this.requestRender();
+    if ((this.sim && !this.silentSim) || this.needsContinuousFrames) this.requestRender();
   };
 
   private frame(): void {
@@ -997,7 +1015,7 @@ export class GraphView {
 
   private stepSimulation(): void {
     const sim = this.sim;
-    if (!sim) return;
+    if (!sim || this.silentSim) return;
     const n = this._graph.nodes.length;
     const steps = n <= 1500 ? 3 : n <= 5000 ? 2 : 1;
     for (const id of this.dragIds) {
@@ -1428,8 +1446,10 @@ export class GraphView {
         if (s) s.visible = false;
         continue;
       }
-      const p = geometry.pointAtFraction(info.path, 0.5);
+      let p = geometry.pointAtFraction(info.path, 0.5);
       const u = screen ? 1 / this.pxPerUnitAt(p[0], p[1], p[2]) : 1;
+      const owner = info.self ? this.nodeInfo.get(info.edge.source) : undefined;
+      if (owner) p = geometry.loopLabelPoint(info.path, owner.body.pos, info.img.w * u, info.img.h * u, u); // outside the loop, not on its line
       s.visible = true;
       s.scale.set(info.img.w * u, info.img.h * u, 1);
       s.position.set(p[0], p[1], p[2]);
@@ -1803,7 +1823,7 @@ export class GraphView {
   getSavedView(): SavedView {
     const aspect = this.width / this.height;
     if (this.config.dimension === '2d') {
-      return roundSavedView({ dimension: '2d', target: [this.ortho.position.x, this.ortho.position.y, 0], halfHeight: (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / 2, aspect });
+      return roundSavedView({ dimension: '2d', target: [this.ortho.position.x, this.ortho.position.y, 0], halfHeight: (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / 2, aspect, hiddenGroups: this.hiddenKeys() });
     }
     const t = this.controls.target;
     const off = this.persp.position.clone().sub(t);
@@ -1816,6 +1836,7 @@ export class GraphView {
       aspect,
       direction: [off.x / dist, off.y / dist, off.z / dist],
       up: this.orbit ? undefined : [up.x, up.y, up.z],
+      hiddenGroups: this.hiddenKeys(),
     });
   }
 
@@ -1824,6 +1845,7 @@ export class GraphView {
    * its shape differs: a narrower window shows more height, a wider one shows the saved height.
    */
   applySavedView(v: SavedView, animate = false): void {
+    if (v.hiddenGroups) this.setHiddenGroups(v.hiddenGroups);
     if (v.dimension !== this.config.dimension) {
       this.setDimension(v.dimension);
       this.pendingFit = false;
@@ -1845,6 +1867,78 @@ export class GraphView {
     const up = !this.orbit && v.up ? new THREE.Vector3(...v.up).normalize() : new THREE.Vector3(0, 1, 0);
     this.animatePose(t.clone().addScaledVector(dir, dist), t, up, animate ? 300 : 0);
   }
+
+  // ------------------------------------------------------------------ layout without animation, groups of a saved view, view from the page address
+
+  /** Calculates the force layout in slices of about 12 ms so the page stays responsive, and draws only the end result. */
+  private silentStep = (): void => {
+    const sim = this.sim;
+    if (!sim || !this.silentSim || this.disposed) return;
+    const t0 = performance.now();
+    while (sim.alpha >= 0.02 && performance.now() - t0 < 12) for (let i = 0; i < 3; i++) sim.step();
+    this.updateBusy(sim.alpha);
+    if (sim.alpha < 0.02) {
+      sim.commit(this._graph);
+      this.stopLayout(true);
+    } else this.silentTimer = window.setTimeout(this.silentStep, 0);
+  };
+
+  private showBusy(): void {
+    if (!this.busyEl) {
+      const d = document.createElement('div');
+      d.className = 'gs-busy gs-ui';
+      d.setAttribute('role', 'status');
+      this.root.appendChild(d);
+      this.busyEl = d;
+    }
+    this.updateBusy(1);
+  }
+
+  private updateBusy(alpha: number): void {
+    if (!this.busyEl) return;
+    const pct = Math.max(0, Math.min(99, Math.round((100 * Math.log(alpha)) / Math.log(0.02))));
+    this.busyEl.textContent = `Calculating layout \u2026 ${pct} %   (Esc stops and keeps the result so far)`;
+  }
+
+  private hideBusy(): void {
+    this.busyEl?.remove();
+    this.busyEl = null;
+  }
+
+  private hiddenKeys(): (string | null)[] {
+    return [...this.hiddenGroups].map((k) => (k === NO_GROUP ? null : k)).sort((a, b) => String(a).localeCompare(String(b)));
+  }
+
+  /** Hides exactly these groups (`null`: nodes without a group) and shows all others. */
+  setHiddenGroups(groups: (string | null)[]): void {
+    const next = new Set(groups.map((g) => g ?? NO_GROUP));
+    if (next.size === this.hiddenGroups.size && [...next].every((k) => this.hiddenGroups.has(k))) return;
+    this.hiddenGroups = next;
+    this.dirtyStructure = true;
+    this.requestRender();
+    this.events.emit('groupvisibility', { hidden: this.hiddenKeys() });
+  }
+
+  /** The saved view the page address asks for: the part after `#` (see `ui.viewHash`). */
+  private requestedView(): NamedView | undefined {
+    if (!this.config.ui.viewHash || typeof window === 'undefined') return undefined;
+    const views = this.getNamedViews();
+    if (!views.length) return undefined;
+    const decode = (s: string): string => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    };
+    const fromHash = decode(window.location.hash.replace(/^#/, ''));
+    return fromHash ? findViewByUrlName(views, fromHash) : undefined;
+  }
+
+  private onHashChange = (): void => {
+    const requested = this.requestedView();
+    if (requested) this.applySavedView(requested.view, true);
+  };
 
   // ------------------------------------------------------------------ named views (menu)
 
@@ -2874,6 +2968,7 @@ export class GraphView {
     this.setSnap(e.ctrlKey || e.metaKey);
     const typing = !!(e.target as HTMLElement | null)?.matches?.('input, textarea, select');
     if (e.key === 'Escape' && this.helpEl) this.closeHelp();
+    if (e.key === 'Escape' && this.silentSim) this.stopLayout(false);
     if (e.key === 'Escape' && this.viewMenuEl) this.closeViewMenu();
     if (!typing && this.handleCameraKey(e)) return;
     if (e.key === '?' && this.pointerInside && !typing && this.config.ui.help) {

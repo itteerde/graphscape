@@ -1,6 +1,6 @@
 import './editor.css';
 import {
-  FORMATS, Graph, GraphView, mergeConfig, describeUnknownKeys, hexToRgb, minimalUserConfig, sameSavedView, sanitizeConfig, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
+  FORMATS, Graph, GraphView, mergeConfig, describeUnknownKeys, hexToRgb, minimalUserConfig, sameSavedView, viewSlug, sanitizeConfig, normalizeColor, rgbToHex, type Rgb, LAYOUT_NAMES, NODE_SHAPES, configToJsonc, createConfig, detectFormat, diffConfig, findUnknownKeys,
   generateClustered, parseGraph, parseJsonc, serializeGraph, themes, type ViewName,
   type DeepPartial, type EdgeData, type GraphData, type GraphFormat, type GraphscapeConfig, type LayoutName, type NodeData, type NodeShape,
 } from '../lib/index';
@@ -101,7 +101,7 @@ const fileName = (): string => currentFile?.name ?? 'Untitled graph';
 const EDITOR_PRESETS: DeepPartial<GraphscapeConfig> = {
   interaction: { openLinks: 'ctrl-click', gizmo: true },
   links: { target: 'blank', allowAbsolute: true },
-  ui: { fullscreen: false }, // full screen would hide the editor toolbar and inspector
+  ui: { fullscreen: false, viewHash: false }, // full screen would hide the editor toolbar; the editor's own address is not a viewer page
 };
 const baseConfig: DeepPartial<GraphscapeConfig> = { ...EDITOR_PRESETS, theme: savedTheme() };
 const view = new GraphView($('stage'), baseConfig, graph);
@@ -184,6 +184,8 @@ const TOOL_HINT: Record<EditorTool, string> = {
 const undoBtn = h('button', { textContent: 'Undo', title: 'Undo (Ctrl+Z)', onclick: () => restore(history.undo()) });
 const redoBtn = h('button', { textContent: 'Redo', title: 'Redo (Ctrl+Y)', onclick: () => restore(history.redo()) });
 const layoutSel = h('select', { title: 'Layout algorithm', 'aria-label': 'Layout algorithm' }, ...LAYOUT_NAMES.map((n) => h('option', { value: n, textContent: n })));
+const animateCheck = h('input', { type: 'checkbox', checked: true, onchange: () => view.setConfig({ layout: { animate: animateCheck.checked } }) });
+const animateLabel = h('label', { class: 'ed-inline', title: 'Show the force layout while it is calculated. Off: the graph appears when the layout is finished (Esc stops it).' }, animateCheck, 'Animate');
 const stopBtn = h('button', { textContent: 'Stop', title: 'Stop the running layout', disabled: true, onclick: () => view.stopLayout() });
 const dimBtn = h('button', { title: 'Switch between 2D and 3D', onclick: () => view.setDimension(view.getDimension() === '2d' ? '3d' : '2d') });
 const themeSel = h('select', { title: 'Theme', 'aria-label': 'Theme', onchange: () => {
@@ -224,6 +226,7 @@ $('top').append(
     layoutSel,
     h('button', { textContent: 'Run layout', onclick: () => { void view.runLayout(layoutSel.value as LayoutName).then(commit); } }),
     stopBtn,
+    animateLabel,
   ),
   h('div', { class: 'ed-group' }, dimBtn, h('button', { textContent: 'Fit', title: 'Fit graph to view (F)', onclick: () => view.fit() }), themeSel),
 );
@@ -259,6 +262,7 @@ function refreshChrome(): void {
   redoBtn.disabled = !history.canRedo;
   stopBtn.disabled = !view.isLayoutRunning;
   syncViewsPanel();
+  animateCheck.checked = view.getConfig().layout.animate;
   const dirty = isDirty();
   fileLabel.textContent = `${fileName()}${dirty ? ' \u2022' : ''}`;
   fileLabel.title = dirty ? 'Unsaved changes' : currentFile?.handle ? 'Saved; Save overwrites this file' : 'No unsaved changes';
@@ -682,6 +686,7 @@ function renderGraphPanel(): void {
     check('Weights', view.getConfig().weight.show !== 'never', (v) => { view.setConfig({ weight: { show: v ? 'auto' : 'never' } }); }),
     check('3D true colors', view.getConfig().render.trueColors, (v) => { view.setConfig({ render: { trueColors: v } }); }),
     h('p', { class: 'ed-hint', textContent: 'True colors draw 3D nodes without shading, so the colors on screen equal the node colors.' }),
+    num('Arrow size', view.getConfig().edge.arrowSize, (v) => view.setConfig({ edge: { arrowSize: v ?? 7 } }), '7'),
     check('Group legend', view.getConfig().ui.legend, (v) => { view.setConfig({ ui: { legend: v } }); }),
     check('Perf. stats', view.getConfig().ui.stats, (v) => { view.setConfig({ ui: { stats: v } }); }),
     check('Width by weight', view.getConfig().edge.widthByWeight.enabled, (v) => { view.setConfig({ edge: { widthByWeight: { enabled: v } } }); }),
@@ -1081,7 +1086,7 @@ const viewsDialogList = h('div', { class: 'ed-views-list' });
 const viewsDialog = h('dialog', { class: 'ed-dialog', 'aria-label': 'Saved views' },
   h('div', { class: 'ed-dialog-body' },
     h('h2', { class: 'ed-title', textContent: 'Saved views' }),
-    h('p', { class: 'ed-muted', textContent: 'Viewers show these in a menu. The start view (marked with a dot) is where a viewer or the editor begins when this graph is opened.' }),
+    h('p', { class: 'ed-muted', textContent: 'Viewers show these in a menu. The start view (marked with a dot) is where a viewer or the editor begins when this graph is opened. A page opens a view directly when its address ends in #name, for example graph.html#overview; hover a name to see its link ending. A view also remembers which groups were hidden.' }),
     viewsDialogList,
     h('div', { class: 'ed-actions' },
       h('button', { textContent: 'Save current view as new\u2026', onclick: async () => { await saveViewAs(); renderViewsDialog(); } }),
@@ -1100,7 +1105,7 @@ function renderViewsDialog(): void {
     row(radio(!start, 'No start view', () => { delete graph.meta.view; viewsChanged('Start view removed.'); renderViewsDialog(); }), h('span', { class: 'ed-muted', textContent: 'No start view: the whole graph is fitted on opening' }), []),
   ];
   list.forEach((nv, i) => {
-    const nameInput = h('input', { type: 'text', value: nv.name, maxLength: 80, 'aria-label': `Name of ${nv.name}` });
+    const nameInput = h('input', { type: 'text', value: nv.name, maxLength: 80, 'aria-label': `Name of ${nv.name}`, title: `Link ending: #${viewSlug(nv.name)}` });
     nameInput.addEventListener('change', () => {
       const next = nameInput.value.trim();
       if (!next || list.some((v, j) => j !== i && v.name === next)) {

@@ -69,14 +69,16 @@ export interface PathOptions {
 }
 
 function loopPoints(b: Body, index: number, o: PathOptions): Vec3[] {
-  const base = Math.max(b.hw, b.hh);
-  const rr = base * o.loopScale * (1 + 0.5 * index);
+  // The loop is a circle whose diameter is `loopScale` times the node size (its smaller side), so loopScale 2 is twice as
+  // wide as a round node. Its center sits so that the node covers only a modest part of the circle: a balloon beside the node.
+  const ref = Math.min(b.hw, b.hh);
+  const rr = ref * o.loopScale * (1 + 0.5 * index);
   const ang = index * (Math.PI / 3);
-  const d = base + rr * 0.35;
+  const d = rr + ref * 0.35;
   const cx = b.pos[0] - Math.sin(ang) * d;
   const cy = b.pos[1] + Math.cos(ang) * d;
   const phi0 = ang - Math.PI / 2;
-  const delta = 0.35;
+  const delta = 0.12;
   const n = Math.max(12, o.segments * 2);
   const pts: Vec3[] = [];
   for (let i = 0; i <= n; i++) {
@@ -131,6 +133,29 @@ export function edgePath(a: Body, b: Body, index: number, count: number, flip: b
   pts = trimStart(pts, a, o.dim3);
   pts = trimEnd(pts, b, o.dim3);
   return pts;
+}
+
+/**
+ * Where the text of a self loop goes: just beyond the point of the loop that is farthest from the node, so it covers
+ * neither the loop nor the node. `w` and `h` are the size of the text box in world units.
+ */
+export function loopLabelPoint(path: Vec3[], center: Vec3, w: number, h: number, gap = 1): Vec3 {
+  let best = path[0];
+  let bd = -1;
+  for (const q of path) {
+    const d = (q[0] - center[0]) ** 2 + (q[1] - center[1]) ** 2;
+    if (d > bd) {
+      bd = d;
+      best = q;
+    }
+  }
+  const dx = best[0] - center[0];
+  const dy = best[1] - center[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = dx / len;
+  const ny = dy / len;
+  const off = (Math.abs(nx) * w + Math.abs(ny) * h) / 2 + gap;
+  return [best[0] + nx * off, best[1] + ny * off, best[2]];
 }
 
 export function pathLength(pts: Vec3[]): number {

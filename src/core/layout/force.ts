@@ -51,6 +51,7 @@ export class ForceSimulation {
       this.pos[3 * i + 2] = this.dim3 ? nd.z ?? (this.rnd() * 2 - 1) * radius : nd.z ?? 0;
       if (nd.pinned) this.fixed[i] = 1;
     });
+    if (this.dim3 && this.n > 1) this.leaveFlatAxes();
     const list = graph.edges.filter((e) => e.source !== e.target);
     this.ea = new Int32Array(list.length);
     this.eb = new Int32Array(list.length);
@@ -69,6 +70,23 @@ export class ForceSimulation {
     });
     this.t0 = this.k * 2;
     this.temperature = this.t0;
+  }
+
+  /**
+   * In 3D, a start that is flat along an axis (typically all z = 0 after a 2D layout) stays flat: all forces point within
+   * the plane. A small seeded random push along such an axis lets the layout use the third dimension.
+   */
+  private leaveFlatAxes(): void {
+    for (let a = 0; a < 3; a++) {
+      let min = Infinity;
+      let max = -Infinity;
+      for (let i = 0; i < this.n; i++) {
+        min = Math.min(min, this.pos[3 * i + a]);
+        max = Math.max(max, this.pos[3 * i + a]);
+      }
+      if (max - min >= this.k * 0.01) continue;
+      for (let i = 0; i < this.n; i++) if (!this.fixed[i]) this.pos[3 * i + a] += (this.rnd() * 2 - 1) * this.k * 0.25;
+    }
   }
 
   /** 1 at the start, approaching 0 when the layout has settled. */

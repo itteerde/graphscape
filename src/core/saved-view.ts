@@ -17,6 +17,7 @@ export function parseSavedView(raw: unknown): SavedView | undefined {
     view.direction = r.direction;
     if (isVec3(r.up)) view.up = r.up;
   }
+  if (Array.isArray(r.hiddenGroups)) view.hiddenGroups = r.hiddenGroups.filter((g): g is string | null => g === null || typeof g === 'string');
   return view;
 }
 
@@ -50,4 +51,25 @@ export function parseNamedViews(raw: unknown): { views: NamedView[]; dropped: nu
 /** True when two views describe the same camera (compared at the stored precision). */
 export function sameSavedView(a: SavedView | undefined, b: SavedView | undefined): boolean {
   return !!a && !!b && JSON.stringify(roundSavedView(a)) === JSON.stringify(roundSavedView(b));
+}
+
+/** URL friendly form of a view name: "Café Overview" becomes "cafe-overview". */
+export function viewSlug(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * The view a page address asks for (the text after `#`): the exact name, the name
+ * ignoring case, or its URL friendly form, in that order of preference.
+ */
+export function findViewByUrlName(views: NamedView[], text: string): NamedView | undefined {
+  const t = text.trim();
+  if (!t) return undefined;
+  const slug = viewSlug(t);
+  return views.find((v) => v.name === t) ?? views.find((v) => v.name.toLowerCase() === t.toLowerCase()) ?? (slug ? views.find((v) => viewSlug(v.name) === slug) : undefined);
 }

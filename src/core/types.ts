@@ -68,6 +68,8 @@ export interface SavedView {
   direction?: Vec3;
   /** 3D: the camera's up vector, only needed for the free (trackball) rotation. */
   up?: Vec3;
+  /** Groups hidden in this view (`null` stands for nodes without a group). Missing: the visibility is left as it is. */
+  hiddenGroups?: (string | null)[];
 }
 
 /** A saved camera position with a name, listed in the views menu of viewers (`meta.views`). */

@@ -499,7 +499,7 @@ Matchers: `id`, `group`, `tag`, `prop: [key, value]` (all given keys must match)
 | `edge.opacity` | `0.9` | |
 | `edge.arrows` / `arrowSize` | `true` / `7` | arrow heads on directed edges, size in world units |
 | `edge.curveSpacing` | `16` | distance between parallel edges of the same node pair |
-| `edge.loopSize` | `0.9` | self loop radius relative to node size |
+| `edge.loopSize` | `2` | self loop diameter as a multiple of the node size (2 = twice as wide as a round node); its edge text sits just outside the loop |
 | `edge.dashSize` / `gapSize` | `5` / `3` | dash pattern |
 | `edge.widthByWeight` | `{ enabled: false, min: 1, max: 6 }` | map the weight range of the graph to line widths |
 

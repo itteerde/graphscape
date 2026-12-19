@@ -45,6 +45,7 @@ export interface GraphscapeConfig {
     arrowSize: number;
     /** Distance between parallel edges of the same node pair. */
     curveSpacing: number;
+    /** Self loop diameter as a multiple of the node size (2 = twice as wide as a round node). */
     loopSize: number;
     dashSize: number;
     gapSize: number;
@@ -120,6 +121,8 @@ export interface GraphscapeConfig {
     seed: number;
     /** Run the layout automatically when a loaded graph has nodes without positions. */
     autoRun: boolean;
+    /** Show the force layout while it is calculated. Off: the graph appears when the layout is finished. */
+    animate: boolean;
   };
   search: {
     /** Terms shorter than this are ignored (typing the first letters does not select half the graph). */
@@ -165,6 +168,8 @@ export interface GraphscapeConfig {
     controls: boolean;
     /** Menu of the saved views (`meta.views`) of the graph; the button appears only when the graph has some. */
     views: boolean;
+    /** A page address ending in `#name` opens the saved view of that name. */
+    viewHash: boolean;
     /** Search box in the corner: finds and selects nodes and groups while typing. */
     search: boolean;
     /** Legend of the node groups (colors, counts): click selects a group, the eye hides it. Shown when there are two or more groups. */
@@ -206,7 +211,7 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
     arrows: true,
     arrowSize: 7,
     curveSpacing: 16,
-    loopSize: 0.9,
+    loopSize: 2,
     dashSize: 5,
     gapSize: 3,
     widthByWeight: { enabled: false, min: 1, max: 6 },
@@ -219,13 +224,14 @@ export const DEFAULT_CONFIG: GraphscapeConfig = {
   groups: { palette: ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'], colors: {} },
   rules: [],
   camera: { fov: 50, zoomMin: 0.02, zoomMax: 60, fitPadding: 1.25, autoFit: true, damping: false, useSavedView: true, rotation: 'orbit' },
-  layout: { name: 'force', idealLength: 60, spacing: 40, gap: 14, weightMode: 'ignore', gravity: 0.05, direction: 'TB', seed: 1, autoRun: true },
+  layout: { name: 'force', idealLength: 60, spacing: 40, gap: 14, weightMode: 'ignore', gravity: 0.05, direction: 'TB', seed: 1, autoRun: true, animate: true },
   search: { minChars: 2, fields: ['label', 'sublabel', 'id', 'group', 'tags', 'props'], fitOnEnter: true },
   interaction: { dragNodes: true, select: true, multiSelect: true, hover: true, tooltip: true, gizmo: false, cameraKeys: true, axisLock: true, openLinks: 'ctrl-click', pickLimit: 20000 },
   links: { baseUrl: '', target: 'self', allowAbsolute: false, panelSandbox: 'allow-same-origin allow-scripts allow-popups allow-forms', badge: true, badgeColor: '#1c7ed6', badgeSize: 5, hint: true, chip: true, chipLabel: 'Open page' },
   ui: {
     controls: true,
     views: true,
+    viewHash: true,
     search: true,
     legend: true,
     stats: false,
