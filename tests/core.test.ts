@@ -1,7 +1,7 @@
 import classesGraphml from '../public/samples/classes.graphml?raw';
 import { describe, expect, it } from 'vitest';
 import {
-  Graph, computeLayout, generateMixedNetwork, viewSlug, findViewByUrlName, parseNamedViews, sameSavedView, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
+  Graph, computeLayout, generateMixedNetwork, viewMenuEntries, viewSlug, findViewByUrlName, parseNamedViews, sameSavedView, parseSavedView, framedHalfHeight, sanitizeConfig, describeUnknownKeys, suggest, minimalUserConfig, normalizeColor, rgbToHex, hexToRgb, describeLinkGesture, NodeSearchIndex, parseQuery, helpLines, CONFIG_DOCS, configToJsonc, diffConfig, findUnknownKeys, parseJsonc, createConfig, detectFormat, generateClustered, geometry, mergeConfig, parseGraph, resolveEdgeStyle,
   resolveNodeStyle, buildGroupIndex, resolveUrl, serializeGraph, ForceSimulation, undocumentedConfigPaths,
   type GraphData, type GraphFormat,
 } from '../src/core/index';
@@ -832,5 +832,23 @@ describe('views from the page address and hidden groups', () => {
     expect(createConfig().layout.animate).toBe(true);
     expect(createConfig().edge.arrowSize).toBe(7);
     expect(createConfig({ weight: { show: 'never' } }).weight.show).toBe('never');
+  });
+});
+
+describe('views menu entries', () => {
+  const v = (x: number) => ({ dimension: '2d' as const, target: [x, 0, 0] as [number, number, number], halfHeight: 50, aspect: 1.5 });
+
+  it('lists the start view first, then the named views', () => {
+    const e = viewMenuEntries({ view: v(1), views: [{ name: 'Overview', view: v(2) }, { name: 'Detail', view: v(3) }] });
+    expect(e.map((x) => x.label)).toEqual(['Start view', 'Overview', 'Detail']);
+    expect(e.map((x) => x.start)).toEqual([true, false, false]);
+    expect(e[0].view.target[0]).toBe(1);
+  });
+
+  it('has a way back to the start view even without named views, and is empty without any view', () => {
+    expect(viewMenuEntries({ view: v(1) }).map((x) => x.label)).toEqual(['Start view']);
+    expect(viewMenuEntries({ views: [{ name: 'A', view: v(1) }] }).map((x) => x.label)).toEqual(['A']);
+    expect(viewMenuEntries({})).toEqual([]);
+    expect(viewMenuEntries(undefined)).toEqual([]);
   });
 });

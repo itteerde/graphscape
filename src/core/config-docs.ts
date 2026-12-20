@@ -145,7 +145,7 @@ export const CONFIG_DOCS: Record<string, string> = {
 
   ui: 'Buttons, tooltip and panel around the canvas.',
   'ui.controls': 'Zoom, fit and 2D/3D buttons.',
-  'ui.views': 'Button with a menu of the named views saved in the graph (meta.views); it appears only when the graph has some.',
+  'ui.views': 'Button with a menu of the views saved in the graph: the start view first, then the named views (meta.views). It appears only when the graph has some.',
   'ui.viewHash': 'A page address that ends in #name opens the saved view of that name, for example graph.html#overview. The name is matched exactly, then ignoring case, then in URL form ("Café Overview" is cafe-overview). It wins over the start view.',
   'ui.search': 'Search box in the corner: finds and selects nodes and whole groups while you type (see search).',
   'ui.legend': 'Legend of the node groups in the bottom left corner (shown with two or more groups). Click a group to select it, Shift+click to add it, the eye hides or shows it.',

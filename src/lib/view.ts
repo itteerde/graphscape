@@ -6,7 +6,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
-  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, findViewByUrlName, sameSavedView, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
+  DEFAULT_LAYOUT_OPTIONS, NodeSearchIndex, findViewByUrlName, sameSavedView, viewMenuEntries, framedHalfHeight, roundSavedView, describeUnknownKeys, findInvalidValues, describeLinkGesture, helpLines, nodeBoxes, Emitter, ForceSimulation, Graph, buildGroupIndex, computeLayout, createConfig, geometry, mergeConfig,
   placeNewNodes, resolveEdgeStyle, resolveNodeStyle, resolveUrl,
 } from '../core/index';
 import type {
@@ -1960,7 +1960,7 @@ export class GraphView {
     this.closeViewMenu();
     this.viewsButton?.remove();
     this.viewsButton = null;
-    if (!this.config.ui.views || !this.controlsEl || this.getNamedViews().length === 0) return;
+    if (!this.config.ui.views || !this.controlsEl || viewMenuEntries(this._graph.meta).length === 0) return;
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'gs-btn gs-views-btn';
@@ -1981,14 +1981,15 @@ export class GraphView {
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', 'Saved views');
     const start = this._graph.meta.view;
-    for (const nv of this.getNamedViews()) {
+    for (const entry of viewMenuEntries(this._graph.meta)) {
+      const isStart = entry.start || sameSavedView(entry.view, start);
       const item = document.createElement('button');
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
-      item.textContent = (sameSavedView(nv.view, start) ? '\u2605 ' : '') + nv.name;
-      item.title = sameSavedView(nv.view, start) ? 'Start view of this graph' : `Go to ${nv.name}`;
+      item.textContent = (isStart ? '\u2605 ' : '') + entry.label;
+      item.title = entry.start ? 'Back to the start view of this graph' : isStart ? 'Same as the start view of this graph' : `Go to ${entry.label}`;
       item.addEventListener('click', () => {
-        this.applySavedView(nv.view, true);
+        this.applySavedView(entry.view, true);
         this.closeViewMenu();
       });
       menu.appendChild(item);
@@ -2578,7 +2579,7 @@ export class GraphView {
     title.className = 'gs-help-title';
     title.textContent = 'Controls';
     box.appendChild(title);
-    for (const l of helpLines(this.config, mac, { hasViews: this.getNamedViews().length > 0 })) {
+    for (const l of helpLines(this.config, mac, { hasViews: viewMenuEntries(this._graph.meta).length > 0 })) {
       const row = document.createElement('div');
       row.className = 'gs-help-row';
       const k = document.createElement('b');

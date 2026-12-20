@@ -1008,6 +1008,7 @@ const axisGroup = h('div', { class: 'ed-views-group' }, ...axisButtons, freeButt
 const setStartButton = h('button', { class: 'ed-view-btn', textContent: 'Set start view', title: 'Store the current camera position with the graph. Viewers and the editor start with it when this graph is opened (JSON files only).', onclick: () => {
   graph.meta.view = view.getSavedView();
   commit();
+  view.updateViewsMenu();
   message = 'Start view saved with the graph. Only the JSON format keeps it.';
   refreshChrome();
 } });
@@ -1015,6 +1016,7 @@ const goStartButton = h('button', { class: 'ed-view-btn', textContent: 'Go to st
 const clearStartButton = h('button', { class: 'ed-view-btn', textContent: 'Remove', title: 'Remove the stored start view; the whole graph is fitted on opening again', onclick: () => {
   delete graph.meta.view;
   commit();
+  view.updateViewsMenu();
 } });
 const viewSelect = h('select', { class: 'ed-view-select', title: 'Go to a saved view', 'aria-label': 'Saved views', onchange: () => {
   const name = viewSelect.value;
